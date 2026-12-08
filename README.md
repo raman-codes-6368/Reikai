@@ -17,10 +17,13 @@
 ## Screenshots
 
 <p align="center">
-  <img src="assets/screenshot1.jpg" width="23%" alt="Screenshot 1">
-  <img src="assets/screenshot2.jpg" width="23%" alt="Screenshot 2">
-  <img src="assets/screenshot3.jpg" width="23%" alt="Screenshot 3">
-  <img src="assets/screenshot4.jpg" width="23%" alt="Screenshot 4">
+  <img src="assets/screenshot1.jpg" width="31%" alt="Details page">
+  <img src="assets/screenshot3.jpg" width="31%" alt="Movies home">
+  <img src="assets/screenshot4.jpg" width="31%" alt="Anime home">
+</p>
+
+<p align="center">
+  <img src="assets/screenshot2.jpg" width="75%" alt="Player">
 </p>
 
 ---

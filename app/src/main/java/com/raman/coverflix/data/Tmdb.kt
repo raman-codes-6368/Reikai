@@ -1,0 +1,166 @@
+package com.raman.coverflix.data
+
+import org.json.JSONObject
+import java.time.LocalDate
+import java.util.Locale
+
+/** Metadata only (posters, cast, trailers, "where to watch"). Needs a free key from themoviedb.org. */
+object Tmdb {
+    private const val BASE = "https://api.themoviedb.org/3"
+    private const val IMG = "https://image.tmdb.org/t/p/"
+
+    private fun img(path: String?, size: String) = path?.let { "$IMG$size$it" }
+
+    suspend fun list(key: String, path: String, query: String = "", forced: Kind? = null): List<Title> {
+        val sep = if (path.contains("?")) "&" else "?"
+        val json = JSONObject(Http.get("$BASE$path${sep}api_key=$key&language=en-US$query"))
+        val arr = json.optJSONArray("results") ?: return emptyList()
+        return (0 until arr.length()).mapNotNull { parse(arr.getJSONObject(it), forced) }
+    }
+
+    suspend fun search(key: String, q: String): List<Title> =
+        list(key, "/search/multi", "&query=${Http.enc(q)}&include_adult=${AdultGate.tmdbFlag}")
+
+    private fun parse(o: JSONObject, forced: Kind?): Title? {
+        val kind = forced ?: when (o.optString("media_type")) {
+            "movie" -> Kind.MOVIE
+            "tv" -> Kind.SERIES
+            else -> return null
+        }
+        val name = o.str("title") ?: o.str("name") ?: return null
+        val date = o.str("release_date") ?: o.str("first_air_date") ?: ""
+        return Title(
+            id = o.getInt("id").toString(),
+            kind = kind,
+            name = name,
+            overview = o.optString("overview"),
+            poster = img(o.str("poster_path"), "w342"),
+            backdrop = img(o.str("backdrop_path"), "w1280"),
+            year = date.take(4),
+            rating = o.optDouble("vote_average", 0.0),
+            released = date.take(10),
+            status = if (date.length >= 10 && date.take(10) > LocalDate.now().toString()) "Upcoming" else ""
+        )
+    }
+
+    suspend fun detail(key: String, t: Title): Detail {
+        val type = if (t.kind == Kind.SERIES) "tv" else "movie"
+        val o = JSONObject(
+            Http.get("$BASE/$type/${t.id}?api_key=$key&language=en-US&append_to_response=videos,watch/providers,credits,external_ids,recommendations")
+        )
+        val genres = o.optJSONArray("genres")?.let { a ->
+            (0 until a.length()).mapNotNull { a.getJSONObject(it).str("name") }
+        } ?: emptyList()
+
+        val order = listOf("Trailer", "Teaser", "Clip", "Featurette", "Behind the Scenes", "Bloopers")
+        val videos = o.optJSONObject("videos")?.optJSONArray("results")?.let { a ->
+            (0 until a.length()).map { a.getJSONObject(it) }
+                .filter { it.optString("site") == "YouTube" && it.str("key") != null }
+                .sortedBy { order.indexOf(it.optString("type")).let { i -> if (i < 0) order.size else i } }
+                .map { Video(it.str("name") ?: it.optString("type"), it.getString("key"), it.optString("type").ifBlank { "Video" }) }
+                .distinctBy { it.ytId }.take(12)
+        } ?: emptyList()
+        val trailer = videos.firstOrNull { it.type == "Trailer" }?.url ?: videos.firstOrNull()?.url
+
+        val region = Locale.getDefault().country.ifBlank { "US" }
+        val regionObj = o.optJSONObject("watch/providers")?.optJSONObject("results")?.optJSONObject(region)
+        val link = regionObj?.str("link")
+        val providers = regionObj?.optJSONArray("flatrate")?.let { a ->
+            (0 until a.length()).mapNotNull { a.getJSONObject(it).str("provider_name") }
+        }?.map { Provider(it, link) } ?: emptyList()
+
+        val cast = o.optJSONObject("credits")?.optJSONArray("cast")?.let { a ->
+            (0 until minOf(a.length(), 15)).mapNotNull { i ->
+                val c = a.getJSONObject(i)
+                c.str("name")?.let { n ->
+                    CastMember(n, c.str("profile_path")?.let { "https://image.tmdb.org/t/p/w185$it" }, c.optString("character"))
+                }
+            }
+        } ?: emptyList()
+
+        val runtime = if (type == "movie") {
+            o.optInt("runtime").takeIf { it > 0 }?.let { "${it / 60}h ${it % 60}m" } ?: ""
+        } else {
+            o.optInt("number_of_seasons").takeIf { it > 0 }?.let { "$it season${if (it > 1) "s" else ""}" } ?: ""
+        }
+        val similar = o.optJSONObject("recommendations")?.optJSONArray("results")?.let { a ->
+            (0 until a.length()).mapNotNull { parse(a.getJSONObject(it), t.kind) }.take(14)
+        } ?: emptyList()
+        val imdb = o.optJSONObject("external_ids")?.str("imdb_id") ?: o.str("imdb_id")
+        fun names(key: String) = o.optJSONArray(key)?.let { a -> (0 until a.length()).mapNotNull { a.optJSONObject(it)?.str("name") } }.orEmpty()
+        fun money(v: Long) = if (v <= 0) null else "$" + "%,d".format(v)
+        val lang = o.str("original_language")?.let { code -> Locale(code).getDisplayLanguage(Locale.ENGLISH).ifBlank { code } }
+        val info = listOfNotNull(
+            o.str("original_title")?.takeIf { it != t.name }?.let { "Original title" to it }
+                ?: o.str("original_name")?.takeIf { it != t.name }?.let { "Original title" to it },
+            o.str("status")?.let { "Status" to it },
+            (o.str("release_date") ?: o.str("first_air_date"))?.let { (if (type == "movie") "Release date" else "First aired") to it },
+            o.str("last_air_date")?.takeIf { type == "tv" }?.let { "Last aired" to it },
+            runtime.takeIf { it.isNotBlank() }?.let { (if (type == "movie") "Runtime" else "Seasons") to it },
+            o.optInt("number_of_episodes").takeIf { it > 0 }?.let { "Episodes" to "$it" },
+            lang?.let { "Original language" to it },
+            names("production_countries").takeIf { it.isNotEmpty() }?.let { "Country" to it.joinToString(", ") },
+            names("networks").takeIf { it.isNotEmpty() }?.let { "Network" to it.joinToString(", ") },
+            names("production_companies").takeIf { it.isNotEmpty() }?.let { "Studios" to it.take(4).joinToString(", ") },
+            money(o.optLong("budget"))?.let { "Budget" to it },
+            money(o.optLong("revenue"))?.let { "Box office" to it },
+            imdb?.let { "IMDb" to it }
+        ).filter { it.first.isNotBlank() }
+        return Detail(
+            genres, o.optString("tagline"), trailer, providers, cast, runtime,
+            imdbId = imdb, seasonCount = if (type == "tv") o.optInt("number_of_seasons") else 0,
+            status = statusLabel(o.str("status")), similar = similar, videos = videos, info = info
+        )
+    }
+
+    suspend fun season(key: String, tvId: String, season: Int, imdb: String?): List<Episode> {
+        val o = JSONObject(Http.get("$BASE/tv/$tvId/season/$season?api_key=$key&language=en-US"))
+        val a = o.optJSONArray("episodes") ?: return emptyList()
+        return (0 until a.length()).map { a.getJSONObject(it) }.map { e ->
+            val n = e.optInt("episode_number")
+            Episode(if (imdb != null) "$imdb:$season:$n" else "", season, n, e.str("name") ?: "Episode $n")
+        }
+    }
+
+    private val logoCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    /** Cached title-art URL for [t] ("" = none exists), or null if not looked up yet. */
+    fun cachedLogo(t: Title): String? = logoCache[t.key]?.ifEmpty { null }
+    fun logoKnown(t: Title): Boolean = logoCache.containsKey(t.key)
+
+    /** Transparent title logo (title art) for a movie / series / anime, or null. Needs a TMDB key. */
+    suspend fun logo(key: String, t: Title): String? {
+        if (logoCache.containsKey(t.key)) return logoCache[t.key]?.ifEmpty { null }
+        val found = try { fetchLogo(key, t) ?: "" } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { return null }
+        logoCache[t.key] = found
+        return found.ifEmpty { null }
+    }
+
+    private suspend fun fetchLogo(key: String, t: Title): String? {
+        var type: String? = null
+        var id: String? = null
+        if (t.src.isEmpty() && (t.kind == Kind.MOVIE || t.kind == Kind.SERIES)) {
+            type = if (t.kind == Kind.SERIES) "tv" else "movie"; id = t.id
+        } else if (t.id.startsWith("tt")) {
+            val o = JSONObject(Http.get("$BASE/find/${t.id}?api_key=$key&external_source=imdb_id"))
+            o.optJSONArray("movie_results")?.optJSONObject(0)?.let { type = "movie"; id = it.optInt("id").toString() }
+            if (id == null) o.optJSONArray("tv_results")?.optJSONObject(0)?.let { type = "tv"; id = it.optInt("id").toString() }
+        }
+        if (id == null) {
+            val order = if (t.kind == Kind.MOVIE) listOf("movie", "tv") else listOf("tv", "movie")
+            for (ty in order) {
+                val r = JSONObject(Http.get("$BASE/search/$ty?api_key=$key&query=${Http.enc(t.name)}&include_adult=${AdultGate.tmdbFlag}"))
+                val hit = r.optJSONArray("results")?.optJSONObject(0)
+                if (hit != null) { type = ty; id = hit.optInt("id").toString(); break }
+            }
+        }
+        val ty = type ?: return null
+        val tid = id ?: return null
+        val imgs = JSONObject(Http.get("$BASE/$ty/$tid/images?api_key=$key&include_image_language=en,null"))
+        val logos = imgs.optJSONArray("logos") ?: return null
+        val list = (0 until logos.length()).map { logos.getJSONObject(it) }
+            .filter { !it.optString("file_path").endsWith(".svg") }
+        val best = list.firstOrNull { it.optString("iso_639_1") == "en" } ?: list.firstOrNull() ?: return null
+        return img(best.str("file_path"), "w500")
+    }
+}

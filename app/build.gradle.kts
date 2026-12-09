@@ -27,8 +27,8 @@ android {
         applicationId = "com.raman.coverflix"
         minSdk = 26
         targetSdk = 37
-        versionCode = 4
-        versionName = "0.1.2"
+        versionCode = 5
+        versionName = "0.1.3"
 
         buildConfigField("String", "ANILIST_CLIENT_ID", "\"${oauthId("ANILIST_CLIENT_ID")}\"")
         buildConfigField("String", "MAL_CLIENT_ID", "\"${oauthId("MAL_CLIENT_ID")}\"")

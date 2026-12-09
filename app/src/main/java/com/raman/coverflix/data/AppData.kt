@@ -541,14 +541,18 @@ class AppData(private val prefs: Prefs) {
      */
     suspend fun resolveBest(
         type: String, id: String, title: Title?, episode: Int,
-        onList: (List<Stream>) -> Unit, onState: (AutoState) -> Unit, cancelled: () -> Boolean
+        onList: (List<Stream>) -> Unit, onState: (AutoState) -> Unit, cancelled: () -> Boolean,
+        lang: StreamLang = StreamLang.ANY
     ): Stream? = coroutineScope {
         val opts = rankOpts
         val sourceCount = addons.count { it.supportsStream(type, id) } + csInstalled.size
         var latest: List<Stream> = emptyList()
         var done = false
         val collector = launch {
-            streamsFlow(type, id, title, episode).collect { latest = it; onList(it) }
+            streamsFlow(type, id, title, episode).collect { all ->
+                latest = all.filter { lang.matches(it, title?.name) }
+                onList(latest)
+            }
             done = true
         }
         val t0 = SystemClock.elapsedRealtime()
@@ -606,12 +610,15 @@ class AppData(private val prefs: Prefs) {
     }
 
     /** The next-best streams for failover during playback, taken from the last search of this title. */
-    fun alternatesFor(type: String, id: String, episode: Int, picked: Stream): List<Stream> {
+    fun alternatesFor(
+        type: String, id: String, episode: Int, picked: Stream,
+        lang: StreamLang = StreamLang.ANY, titleName: String? = null
+    ): List<Stream> {
         val o = rankOpts
         val list = streamCache[streamKey(type, id, episode)]?.list ?: return emptyList()
         return list.filter {
             it.url != picked.url && !it.external && !SourceHealth.isBad(it.url) &&
-                (o.allowTorrent || !it.torrent) && !StreamRank.isCam(it)
+                (o.allowTorrent || !it.torrent) && !StreamRank.isCam(it) && lang.matches(it, titleName)
         }.take(10)
     }
 

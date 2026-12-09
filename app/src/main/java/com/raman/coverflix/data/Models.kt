@@ -128,7 +128,9 @@ data class PlayCtx(
     /** Which source (addon / CloudStream plugin) the stream being played came from: health tracking and the loading screen. */
     val source: String = "",
     /** Next-best streams, in order. If the current one can't start or keeps stalling, playback moves on to these. */
-    val alternates: List<Stream> = emptyList()
+    val alternates: List<Stream> = emptyList(),
+    /** Audio language code the viewer chose (see [StreamLang]); blank = any. */
+    val language: String = ""
 )
 
 /** Saved playback position ("Continue watching"). */

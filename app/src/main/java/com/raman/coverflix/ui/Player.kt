@@ -70,6 +70,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -124,6 +125,7 @@ import com.raman.coverflix.data.AppData
 import com.raman.coverflix.data.PlayCtx
 import com.raman.coverflix.data.SourceHealth
 import com.raman.coverflix.data.Stream
+import com.raman.coverflix.data.StreamLang
 import com.raman.coverflix.data.SubtitleTrack
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -192,19 +194,20 @@ fun PlayerScreen(url: String, title: String, ctx: PlayCtx?, data: AppData, onBac
     }
     pending?.let { req ->
         val showTitle = req.title ?: cur.ctx?.title ?: return@let
-        StreamPickerSheet(data, req, showTitle, onClose = { pending = null }, auto = data.autoResolve) { st, extraSubs ->
+        StreamPickerSheet(data, req, showTitle, onClose = { pending = null }, auto = data.autoResolve,
+            preset = cur.ctx?.let { StreamLang.of(it.language) }) { st, extraSubs, lang ->
             pending = null
             if (st.external) {
                 runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(st.url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
             } else {
-                val alternates = data.alternatesFor(req.type, req.id, req.episode, st)
+                val alternates = data.alternatesFor(req.type, req.id, req.episode, st, lang, showTitle.name)
                 queue.clear()
                 queue.addAll(alternates)
                 cur = Playing(
                     st.url,
                     PlayCtx(
                         showTitle, req.id, req.label, st.headers, req.episode, (st.subtitles + extraSubs).distinctBy { it.url }, st.fileIdx,
-                        streamType = req.type, source = st.addon, alternates = alternates
+                        streamType = req.type, source = st.addon, alternates = alternates, language = lang.code
                     )
                 )
             }
@@ -271,7 +274,8 @@ private fun TorrentGate(
             PlayerSheet(sources, { sources = false }, tall = true) {
                 StreamPickerContent(
                     data, StreamReq(ctx.streamType, ctx.videoId, ctx.label, ctx.episode), ctx.title,
-                    { st, subs -> sources = false; onSwitch(st, subs) }, Modifier.fillMaxWidth().weight(1f), onClose = { sources = false }, currentUrl = magnet
+                    { st, subs -> sources = false; onSwitch(st, subs) }, Modifier.fillMaxWidth().weight(1f), onClose = { sources = false }, currentUrl = magnet,
+                    lang = StreamLang.of(ctx.language)
                 )
             }
         }
@@ -348,6 +352,9 @@ private fun ExoPlayback(
                     else item.buildUpon().setMimeType(saved.mimeType).setStreamKeys(saved.streamKeys).build()
                 )
                 ctx?.let { c -> data.savedPosition(c).takeIf { it > 0 }?.let { seekTo(it) } }
+                ctx?.language?.let { StreamLang.of(it).audio }?.takeIf { it.isNotBlank() }?.let {
+                    trackSelectionParameters = trackSelectionParameters.buildUpon().setPreferredAudioLanguage(it).build()
+                }
                 setPlaybackSpeed(PlayerPrefs.speed)
                 prepare()
                 playWhenReady = true
@@ -365,6 +372,12 @@ private fun ExoPlayback(
     var ended by remember(exo) { mutableStateOf(false) }
     LaunchedEffect(ended, nextEp?.request?.id) {
         if (ended && PlayerPrefs.autoNext) nextEp?.let(onEpisode)
+    }
+
+    // The next player reads the saved position before this one is disposed, so save before switching.
+    fun failoverKeepingPosition(why: String): Boolean {
+        if (ctx != null) data.saveProgress(ctx, url, exo.currentPosition, exo.duration)
+        return onFailover(why)
     }
 
     DisposableEffect(exo) {
@@ -387,7 +400,7 @@ private fun ExoPlayback(
                     else -> {
                         buffering = false
                         // Dead link, bad codec, repeated network failure: move to the next-best stream if there is one.
-                        if (!onFailover("couldn’t play (${e.errorCodeName})")) error = e.errorCodeName
+                        if (!failoverKeepingPosition("couldn’t play (${e.errorCodeName})")) error = e.errorCodeName
                     }
                 }
             }
@@ -432,7 +445,7 @@ private fun ExoPlayback(
     LaunchedEffect(exo, buffering, ready) {
         if (buffering && ready && error == null) {
             delay(20_000)
-            if (exo.playbackState == Player.STATE_BUFFERING) onFailover("kept buffering")
+            if (exo.playbackState == Player.STATE_BUFFERING) failoverKeepingPosition("kept buffering")
         }
     }
 
@@ -503,7 +516,14 @@ private fun ExoPlayback(
     fun showHud(h: Hud) { hud = h; hudStamp++ }
     fun seekToMs(ms: Long) {
         val end = if (exo.duration > 0) exo.duration else Long.MAX_VALUE
-        exo.seekTo(ms.coerceIn(0L, end)); pos = exo.currentPosition
+        val target = ms.coerceIn(0L, end)
+        // A stream with no seek index jumps back to 0 on any seek: move to another source at that spot instead.
+        if (ready && !exo.isCurrentMediaItemSeekable) {
+            if (ctx != null) data.saveProgress(ctx, url, target, exo.duration)
+            if (!onFailover("can’t seek")) showHud(Hud(Ti.Server, "This stream can’t seek. Try another source."))
+            return
+        }
+        exo.seekTo(target); pos = exo.currentPosition
     }
     fun seekBy(secs: Int) {
         if (live) return
@@ -781,7 +801,7 @@ private fun ExoPlayback(
                         SeekBar(
                             progress, bufFrac, cs.primary,
                             onChange = { f -> scrub = f; poke() },
-                            onEnd = { f -> scrub = null; if (dur > 0) seekToMs((f * dur).toLong()) },
+                            onEnd = { f -> scrub = null; if (f >= 0f && dur > 0) seekToMs((f * dur).toLong()) },
                             modifier = Modifier.weight(1f).padding(horizontal = 12.dp)
                         )
                         TimeText("-" + fmtTime(dur - shownPos))
@@ -890,7 +910,7 @@ private fun ExoPlayback(
                         data.saveProgress(ctx, url, exo.currentPosition, exo.duration)
                         onSwitch(st, subs)
                     },
-                    Modifier.fillMaxWidth().weight(1f), onClose = { panel = Panel.NONE }, currentUrl = url
+                    Modifier.fillMaxWidth().weight(1f), onClose = { panel = Panel.NONE }, currentUrl = url, lang = StreamLang.of(ctx.language)
                 )
                 Panel.SPEED -> PanelScaffold("Playback speed", { panel = Panel.NONE }) {
                     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1091,23 +1111,25 @@ private fun SeekBar(
     onChange: (Float) -> Unit, onEnd: (Float) -> Unit, modifier: Modifier = Modifier
 ) {
     var dragging by remember { mutableStateOf(false) }
+    val change by rememberUpdatedState(onChange)
+    val end by rememberUpdatedState(onEnd)
     val trackH by animateDpAsState(if (dragging) 7.dp else 4.dp, flixSpring(0.6f, 500f), label = "seekH")
     val thumb by animateDpAsState(if (dragging) 22.dp else 14.dp, flixSpring(0.6f, 500f), label = "seekThumb")
     Box(
         modifier.height(40.dp)
             .pointerInput(Unit) {
                 detectTapGestures { o ->
-                    val f = (o.x / size.width).coerceIn(0f, 1f); onChange(f); onEnd(f)
+                    val f = (o.x / size.width).coerceIn(0f, 1f); change(f); end(f)
                 }
             }
             .pointerInput(Unit) {
                 var last = 0f
                 detectHorizontalDragGestures(
-                    onDragStart = { o -> dragging = true; last = (o.x / size.width).coerceIn(0f, 1f); onChange(last) },
-                    onDragEnd = { dragging = false; onEnd(last) },
-                    onDragCancel = { dragging = false; onEnd(last) }
-                ) { change, _ ->
-                    change.consume(); last = (change.position.x / size.width).coerceIn(0f, 1f); onChange(last)
+                    onDragStart = { o -> dragging = true; last = (o.x / size.width).coerceIn(0f, 1f); change(last) },
+                    onDragEnd = { dragging = false; end(last) },
+                    onDragCancel = { dragging = false; end(-1f) }
+                ) { pointer, _ ->
+                    pointer.consume(); last = (pointer.position.x / size.width).coerceIn(0f, 1f); change(last)
                 }
             }
             .drawBehind {

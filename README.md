@@ -17,10 +17,13 @@
 ## Screenshots
 
 <p align="center">
-  <img src="assets/screenshot1.jpg" width="23%" alt="Screenshot 1">
-  <img src="assets/screenshot2.jpg" width="23%" alt="Screenshot 2">
-  <img src="assets/screenshot3.jpg" width="23%" alt="Screenshot 3">
-  <img src="assets/screenshot4.jpg" width="23%" alt="Screenshot 4">
+  <img src="assets/screenshot1.jpg" width="31%" alt="Details page">
+  <img src="assets/screenshot3.jpg" width="31%" alt="Movies home">
+  <img src="assets/screenshot4.jpg" width="31%" alt="Anime home">
+</p>
+
+<p align="center">
+  <img src="assets/screenshot2.jpg" width="75%" alt="Player">
 </p>
 
 ---
@@ -41,6 +44,7 @@ Reikai **does not host, store or upload any media**. It is a player and a catalo
 - **Search**: one search across movies, series, anime and channels, with history and filters.
 
 **Watch**
+- **Choose audio first**: pick a language (or Subbed / Dubbed for anime) before streams are searched. Matching relies on how each source labels its streams.
 - **Auto-resolve**: asks every source at once, checks the best links and starts the one that works.
 - **Smart failover**: if a stream dies or stalls, playback moves to the next best one at the same position.
 - **Ranked stream list**: direct and HLS links first, healthy torrents next, low-quality copies last. Pick your preferred quality.
@@ -61,6 +65,14 @@ Reikai **does not host, store or upload any media**. It is a player and a catalo
 
 **Updates**
 - Reikai checks GitHub for new releases and shows an update popup with the release notes and one-tap download and install. You can turn this off in **Settings → About Reikai**.
+
+---
+
+## What's new in v0.1.3
+
+- Choose the audio language before playing; anime offers Subbed or Dubbed.
+- Playback position is kept when the app moves to another stream.
+- Dragging the seek bar on a stream that can't seek now tries another source instead of restarting.
 
 ---
 

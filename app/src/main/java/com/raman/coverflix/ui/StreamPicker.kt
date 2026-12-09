@@ -54,7 +54,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.raman.coverflix.data.AppData
+import com.raman.coverflix.data.Kind
 import com.raman.coverflix.data.Stream
+import com.raman.coverflix.data.StreamLang
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import com.raman.coverflix.data.SubtitleTrack
 import com.raman.coverflix.data.Title
 import kotlinx.coroutines.launch
@@ -70,19 +74,43 @@ fun StreamPickerSheet(
     data: AppData, req: StreamReq, title: Title, onClose: () -> Unit,
     /** Auto-resolve: find, check and pick the best stream without showing the list (the viewer can still choose by hand). */
     auto: Boolean = false,
-    onPick: (Stream, List<SubtitleTrack>) -> Unit
+    /** Language already chosen (next episode in the player); null asks first. */
+    preset: StreamLang? = null,
+    onPick: (Stream, List<SubtitleTrack>, StreamLang) -> Unit
 ) {
+    var lang by remember(req) { mutableStateOf(preset) }
     androidx.compose.ui.window.Dialog(
         onDismissRequest = onClose,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
     ) {
-        MonoTheme { StreamsFullScreen(data, req, title, auto, onClose, onPick) }
+        MonoTheme {
+            val chosen = lang
+            if (chosen == null) LanguageScreen(title, req.type == "anime" || title.kind == Kind.ANIME, onClose) { lang = it }
+            else StreamsFullScreen(data, req, title, auto, chosen, onClose) { st, subs -> onPick(st, subs, chosen) }
+        }
+    }
+}
+
+/** Asked before any source is searched. */
+@Composable
+private fun LanguageScreen(title: Title, anime: Boolean, onClose: () -> Unit, onChoose: (StreamLang) -> Unit) {
+    val dubSub = listOf(StreamLang.SUBBED, StreamLang.DUBBED)
+    val options = if (anime) dubSub else StreamLang.entries - dubSub.toSet()
+    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding()) {
+        Row(Modifier.padding(12.dp)) { GlassIconButton(Ti.ArrowLeft, "Back", onClose) }
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(title.name, color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
+            Text(if (anime) "Subbed or dubbed?" else "Choose audio language", Modifier.padding(top = 8.dp, bottom = 20.dp), color = Color.White.copy(alpha = 0.72f))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                options.forEach { l -> FlixChip(l.label, false, { onChoose(l) }) }
+            }
+        }
     }
 }
 
 @Composable
 private fun StreamsFullScreen(
-    data: AppData, req: StreamReq, title: Title, auto: Boolean, onClose: () -> Unit,
+    data: AppData, req: StreamReq, title: Title, auto: Boolean, lang: StreamLang, onClose: () -> Unit,
     onPick: (Stream, List<SubtitleTrack>) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
@@ -100,7 +128,7 @@ private fun StreamsFullScreen(
         if (auto) {
             val pick = data.resolveBest(
                 req.type, req.id, title, req.episode,
-                onList = { streams = it }, onState = { autoState = it }, cancelled = { manual }
+                onList = { streams = it }, onState = { autoState = it }, cancelled = { manual }, lang = lang
             )
             if (pick != null && !manual) {
                 // Subtitles come from other addons than the stream: give them a moment so they ride along.
@@ -111,7 +139,7 @@ private fun StreamsFullScreen(
             // Nothing playable, or the viewer asked to choose: show the list (the search so far is cached, so it carries on).
             manual = true
         }
-        data.streamsFlow(req.type, req.id, title, req.episode).collect { streams = it }
+        data.streamsFlow(req.type, req.id, title, req.episode).collect { all -> streams = all.filter { lang.matches(it, title.name) } }
         done = true
     }
     LaunchedEffect(title.key, data.tmdbKey) {
@@ -215,7 +243,11 @@ private fun StreamsFullScreen(
                     Text("Finding sources…", Modifier.padding(top = 16.dp), color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodyMedium)
                 }
                 streams.isEmpty() -> Box(Modifier.fillMaxWidth().weight(1f), Alignment.Center) {
-                    EmptyStreams("No streams found", "None of your addons or CloudStream sources returned a playable stream for this title.")
+                    EmptyStreams(
+                        "No streams found",
+                        if (lang == StreamLang.ANY) "None of your addons or CloudStream sources returned a playable stream for this title."
+                        else "No source listed a ${lang.label} stream for this title. Go back and choose another option."
+                    )
                 }
                 shown.isEmpty() -> Box(Modifier.fillMaxWidth().weight(1f), Alignment.Center) {
                     EmptyStreams("Nothing matches", "Try another quality or source filter.")
@@ -260,7 +292,8 @@ fun StreamPickerContent(
     onPick: (Stream, List<SubtitleTrack>) -> Unit,
     modifier: Modifier = Modifier,
     onClose: (() -> Unit)? = null,
-    currentUrl: String? = null
+    currentUrl: String? = null,
+    lang: StreamLang = StreamLang.ANY
 ) {
     val cs = MaterialTheme.colorScheme
     var streams by remember(req) { mutableStateOf<List<Stream>>(emptyList()) }
@@ -271,7 +304,7 @@ fun StreamPickerContent(
 
     LaunchedEffect(req) {
         launch { subs = runCatching { data.subtitlesFor(req.type, req.id) }.getOrDefault(emptyList()) }
-        data.streamsFlow(req.type, req.id, title, req.episode).collect { streams = it }
+        data.streamsFlow(req.type, req.id, title, req.episode).collect { all -> streams = all.filter { lang.matches(it, title.name) } }
         done = true
     }
 

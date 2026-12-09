@@ -682,7 +682,7 @@ fun DetailScreen(
 
         streamReq?.let { req ->
             // Auto-resolve picks the stream itself, except when saving for offline (that needs a hand-picked direct file).
-            StreamPickerSheet(data, req, req.title ?: t, onClose = { streamReq = null; downloading = false }, auto = data.autoResolve && !downloading) { st, extraSubs ->
+            StreamPickerSheet(data, req, req.title ?: t, onClose = { streamReq = null; downloading = false }, auto = data.autoResolve && !downloading) { st, extraSubs, lang ->
                 streamReq = null
                 if (downloading) {
                     downloading = false
@@ -698,7 +698,8 @@ fun DetailScreen(
                         req.title ?: t, req.id, req.label, st.headers, req.episode, (st.subtitles + extraSubs).distinctBy { it.url }, st.fileIdx,
                         streamType = req.type, source = st.addon,
                         // The next-best streams from this search: playback moves on to them if this one dies or stalls.
-                        alternates = data.alternatesFor(req.type, req.id, req.episode, st)
+                        alternates = data.alternatesFor(req.type, req.id, req.episode, st, lang, (req.title ?: t).name),
+                        language = lang.code
                     )
                 )
             }

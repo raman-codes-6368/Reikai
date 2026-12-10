@@ -4,10 +4,11 @@
 
 # Reikai
 
-**Free streaming for movies, series, anime and live TV, in one Material 3 Expressive Android app.**
+**Free streaming for movies, series, anime and live TV, in one Material 3 Expressive app for Android phones, tablets and Android TV.**
 
 [![Latest release](https://img.shields.io/github/v/release/raman-codes-6368/Reikai?style=for-the-badge)](https://github.com/raman-codes-6368/Reikai/releases/latest)
 ![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white)
+![Android TV](https://img.shields.io/badge/Android%20TV-supported-3DDC84?style=for-the-badge&logo=androidtv&logoColor=white)
 ![Free](https://img.shields.io/badge/Price-Free-brightgreen?style=for-the-badge)
 
 </div>
@@ -42,6 +43,7 @@ Reikai **does not host, store or upload any media**. It is a player and a catalo
 - **Live TV**: public iptv-org playlists plus your own M3U links, with favourites.
 - **Free films**: public-domain movies from the Internet Archive that stream in the app.
 - **Search**: one search across movies, series, anime and channels, with history and filters.
+- **Airing details**: anime seasons show when the next episode airs (day and local time), an airing schedule lists what releases today and through the week, and optional notifications tell you when new episodes are out.
 
 **Watch**
 - **Choose audio first**: pick a language (or Subbed / Dubbed for anime) before streams are searched. Matching relies on how each source labels its streams.
@@ -50,6 +52,8 @@ Reikai **does not host, store or upload any media**. It is a player and a catalo
 - **Ranked stream list**: direct and HLS links first, healthy torrents next, low-quality copies last. Pick your preferred quality.
 - **Torrent streaming**: torrent results play directly, with seeking.
 - **Player**: gestures for brightness, volume and seeking, double-tap to seek, hold for 2x speed, picture settings, subtitles, episode browser, and an option to open an external player.
+- **Watch page**: video on top with title info, episodes and quick actions (sources, audio, subtitles, speed) underneath; go full screen any time.
+- **Mini player**: minimise the video into a floating mini player that keeps playing while you browse. Drag it to any corner, tap to reopen. A video left open is waiting, paused, in the mini player the next time you start the app.
 - **Downloads**: save titles for offline viewing.
 - **Continue watching** with resume, plus trailers on the details page.
 
@@ -63,12 +67,31 @@ Reikai **does not host, store or upload any media**. It is a player and a catalo
 - Font choices: JetBrains Sans, Google Sans Flex, Plus Jakarta Sans or your system font.
 - Customisable navigation bar, card style and text size.
 
+**Android TV**
+- Runs on Android TV and Google TV and appears on the TV home screen.
+- Ten-foot layout: a side menu instead of the bottom bar, focus rings and lift on every card and button, shorter hero banner.
+- Remote controls in the player: left / right to seek, OK to play or pause, up / down to show controls, Back hides the controls first. Media keys work too (play/pause, fast-forward, rewind, next and previous episode).
+- Videos open straight into full screen on TV.
+
+**Layout**
+- On the first start Reikai asks whether to use the **Mobile** or **TV** layout, with the detected one already marked.
+- **Auto** detects TVs from the system TV mode, Android TV features, a launch from the TV home screen or the absence of a touchscreen.
+- Change it any time in **Settings → Layout** or **Settings → Appearance → Layout**. The switch applies instantly.
+
 **Updates**
 - Reikai checks GitHub for new releases and shows an update popup with the release notes and one-tap download and install. You can turn this off in **Settings → About Reikai**.
 
 ---
 
-## What's new in v0.1.3
+## What's new in v0.1.4
+
+- **Android TV support**: TV home screen banner, side-menu navigation, D-pad focus everywhere and remote controls in the player.
+- **Mobile / TV layout picker** on first start, with auto-detection, plus a Layout setting to switch at any time.
+- **Watch page and mini player**: watch with details and episodes below the video, or shrink it to a draggable mini player while you browse. The mini player has an expand button on TV.
+- **Airing details**: next-episode air date and time on anime seasons, a weekly airing schedule and new-episode notifications.
+- TV fixes: trailers and the video surface no longer trap the remote, hidden screens can't take focus, and picture-in-picture is skipped on TVs that don't support it.
+
+## v0.1.3
 
 - Choose the audio language before playing; anime offers Subbed or Dubbed.
 - Playback position is kept when the app moves to another stream.
@@ -102,6 +125,8 @@ You can also add Stremio or Nuvio addons from the same Sources page.
 1. Open the [latest release](https://github.com/raman-codes-6368/Reikai/releases/latest).
 2. Download the `.apk` file.
 3. Open it on your phone and allow installing from your browser or file manager if Android asks.
+
+**On Android TV:** sideload the same `.apk` with a file manager or an app like *Downloader*, then open Reikai from the TV home screen and pick **TV** when asked.
 
 Requires Android 8.0 (API 26) or newer.
 

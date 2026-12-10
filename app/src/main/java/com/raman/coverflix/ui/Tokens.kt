@@ -32,9 +32,10 @@ object FlixDims {
     val navRadius = 44.dp
     val navSidePad = 18.dp
 
-    val heroMin = 460.dp
-    val heroMax = 600.dp
-    const val HERO_SCREEN_FRACTION = 0.62f
+    // TV screens are short (~540 dp tall): keep the hero under the fold so the first row peeks in.
+    val heroMin get() = if (FlixLayout.isTv) 300.dp else 480.dp
+    val heroMax get() = if (FlixLayout.isTv) 420.dp else 680.dp
+    const val HERO_SCREEN_FRACTION = 0.70f
     val heroButtonHeight = 52.dp
     val heroCircleButton = 48.dp
 }

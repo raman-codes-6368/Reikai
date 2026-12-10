@@ -68,26 +68,31 @@ fun LiveScreen(
     onSeeAll: (LiveSource) -> Unit, onAddPlaylist: () -> Unit, onDownloads: () -> Unit = {}
 ) {
     val scope = rememberCoroutineScope()
-    val sources = remember(data.playlists.size) { data.liveSources() }
+    val country = data.liveCountry
+    val sources = remember(data.playlists.size, country) { data.liveSources() }
     val hero = data.liveHero
     val pager = rememberPagerState(pageCount = { hero.size })
     var searching by remember { mutableStateOf(false) }
+    var pickingCountry by remember { mutableStateOf(false) }
     androidx.activity.compose.BackHandler(enabled = searching) { searching = false }
 
-    // The busiest categories load first so the hero fills in quickly; the shelves below load as they scroll into view.
-    LaunchedEffect(Unit) {
-        listOf("sports", "entertainment", "news").forEach { slug -> launch { data.loadChannels(Iptv.categoryUrl(slug)) } }
+    // The country's channels (or the busiest world categories) load first so the hero fills in quickly; the shelves below load as they scroll into view.
+    suspend fun preload() = kotlinx.coroutines.coroutineScope {
+        if (country.isNotEmpty()) launch { data.loadChannels(Iptv.countryAllUrl(country)) }
+        else listOf("sports", "entertainment", "news").forEach { slug -> launch { data.loadChannels(Iptv.categoryUrl(slug)) } }
     }
+    LaunchedEffect(country) { preload() }
 
     Box(Modifier.fillMaxSize()) {
     HeroFeed(
-        listState, "Live TV", "Free channels worldwide", Ti.DeviceTv,
+        listState, "Live TV", if (country.isEmpty()) "Free channels worldwide" else "${Iptv.flag(country)} Channels in ${Iptv.countryName(country)}", Ti.DeviceTv,
         refreshing = false,
         onRefresh = {
-            data.channelCache.clear(); data.channelFailed.clear()
-            scope.launch { listOf("sports", "entertainment", "news").forEach { slug -> launch { data.loadChannels(Iptv.categoryUrl(slug)) } } }
+            data.channelCache.clear(); data.channelFailed.clear(); Iptv.clearCache()
+            scope.launch { preload() }
         },
         topActions = { solid ->
+            GlassIconButton(Ti.World, "Choose country", { pickingCountry = true }, solid = solid)
             GlassIconButton(Ti.Download, "Downloads", onDownloads, solid = solid)
             GlassIconButton(Ti.Search, "Search channels", { searching = true }, solid = solid)
             GlassIconButton(Ti.Plus, "Add playlist", onAddPlaylist, solid = solid)
@@ -103,6 +108,59 @@ fun LiveScreen(
         items(sources, key = { it.url }) { src -> LiveShelf(src, data, onPlay) { onSeeAll(src) } }
     }
     if (searching) SearchOverlay { ChannelsScreen(data, LiveSource("Search", LiveSource.ALL), { searching = false }, onPlay, autoFocus = true) }
+    if (pickingCountry) CountryPickerDialog(data) { pickingCountry = false }
+    }
+}
+
+/** Picks which country's channels the Live tab shows: follow the phone (default), the whole world, or any country. */
+@Composable
+private fun CountryPickerDialog(data: AppData, onDismiss: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    var query by remember { mutableStateOf("") }
+    val countries = remember {
+        java.util.Locale.getISOCountries().map { it to Iptv.countryName(it) }.sortedBy { it.second }
+    }
+    val shown = remember(query) { countries.filter { query.isBlank() || it.second.contains(query.trim(), ignoreCase = true) } }
+    fun choose(choice: String) { data.setLiveCountry(choice); onDismiss() }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Live TV country", fontWeight = FontWeight.Bold) },
+        text = {
+            Column {
+                androidx.compose.material3.OutlinedTextField(
+                    value = query, onValueChange = { query = it }, singleLine = true, placeholder = { Text("Search country") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                androidx.compose.foundation.lazy.LazyColumn(Modifier.padding(top = 8.dp).height(340.dp)) {
+                    if (query.isBlank()) {
+                        item {
+                            CountryRow("📍", "Auto-detect (${Iptv.countryName(data.detectedCountry)})", data.liveCountryChoice == "auto") { choose("auto") }
+                        }
+                        item { CountryRow("🌍", "Worldwide", data.liveCountryChoice == "WORLD") { choose("WORLD") } }
+                    }
+                    items(shown.size) { i ->
+                        val (code, name) = shown[i]
+                        CountryRow(Iptv.flag(code), name, data.liveCountryChoice.equals(code, true)) { choose(code) }
+                    }
+                }
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Close") } },
+        containerColor = cs.surfaceContainerHigh
+    )
+}
+
+@Composable
+private fun CountryRow(flag: String, name: String, selected: Boolean, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (selected) cs.primaryContainer else androidx.compose.ui.graphics.Color.Transparent)
+            .bounceClick(onClick).padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(flag, style = MaterialTheme.typography.titleLarge)
+        Text(name, Modifier.weight(1f).padding(start = 14.dp), fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
+        if (selected) Icon(Ti.Check, null, Modifier.size(20.dp), tint = cs.primary)
     }
 }
 
@@ -361,7 +419,7 @@ private fun ChannelRow(ch: Channel, favorite: Boolean, onFavorite: () -> Unit, o
     val cs = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainer)
-            .bounceClick(onClick).padding(12.dp),
+            .bounceClick(Haptic.CLICK, onClick).padding(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(

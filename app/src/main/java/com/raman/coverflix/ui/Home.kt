@@ -18,6 +18,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.drop
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.foundation.background
@@ -122,7 +125,7 @@ fun HeroFeed(
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
             Modifier.fillMaxSize().nestedScroll(stretch.nestedScrollConnection),
-            state = listState, contentPadding = PaddingValues(bottom = 150.dp)
+            state = listState, contentPadding = PaddingValues(bottom = 150.dp + LocalMiniInset.current)
         ) {
             item(key = "hero") { hero(heroHeight, stretch, scrollOffset) }
             content()
@@ -159,7 +162,7 @@ fun HeroFeed(
 @Composable
 fun HomeScreen(
     data: AppData, listState: LazyListState, onOpen: (Title) -> Unit,
-    onCollection: (MediaCollection) -> Unit = {}, onDownloads: () -> Unit = {}
+    onCollection: (MediaCollection) -> Unit = {}, onDownloads: () -> Unit = {}, onResume: (Title) -> Unit = onOpen
 ) {
     val scope = rememberCoroutineScope()
     var searching by remember { mutableStateOf(false) }
@@ -179,7 +182,7 @@ fun HomeScreen(
         },
         hero = { h, stretch, off -> HeroPager(hero, h, stretch, off, pager, data, onOpen) }
     ) {
-        if (data.progress.isNotEmpty()) item { ContinueRow(data, onOpen) }
+        if (data.progress.isNotEmpty()) item { ContinueRow(data, onResume) }
         if (data.languageCollections.isNotEmpty()) item(key = "langChips") {
             val langs = data.languageCollections
             BrowseChips("Browse by language", langs.map { it.title }) { onCollection(langs[it]) }
@@ -393,6 +396,11 @@ fun HeroPager(
                 if (!pager.isScrollInProgress) pager.animateScrollToPage((pager.currentPage + 1) % items.size)
             }
         }
+        val heroBuzz = rememberHaptic()
+        val heroDragged = pager.interactionSource.collectIsDraggedAsState()
+        LaunchedEffect(pager) {
+            snapshotFlow { pager.currentPage }.drop(1).collect { if (heroDragged.value) heroBuzz(Haptic.TICK) }
+        }
         HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1) { page ->
             val t = items[page.coerceAtMost(items.lastIndex)]
             val picture = if (preferPoster) t.poster ?: t.backdrop else t.backdrop ?: t.poster
@@ -419,18 +427,18 @@ fun HeroPager(
                 )
                 // long, soft fade into the page background
                 Box(
-                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.62f)
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.56f)
                         .background(
                             Brush.verticalGradient(
                                 0f to Color.Transparent,
-                                0.25f to cs.background.copy(alpha = 0.12f),
-                                0.5f to cs.background.copy(alpha = 0.45f),
-                                0.75f to cs.background.copy(alpha = 0.86f),
+                                0.3f to cs.background.copy(alpha = 0.14f),
+                                0.55f to cs.background.copy(alpha = 0.5f),
+                                0.78f to cs.background.copy(alpha = 0.88f),
                                 1f to cs.background
                             )
                         )
                 )
-                Column(Modifier.align(Alignment.BottomStart).padding(start = FlixDims.screenPad, end = FlixDims.screenPad, bottom = 46.dp)) {
+                Column(Modifier.align(Alignment.BottomStart).padding(start = FlixDims.screenPad, end = FlixDims.screenPad, bottom = 42.dp)) {
                     var logo by remember(t.key) { mutableStateOf(com.raman.coverflix.data.Tmdb.cachedLogo(t)) }
                     LaunchedEffect(t.key, data.tmdbKey) {
                         if (logo == null && data.tmdbKey.isNotBlank() && !com.raman.coverflix.data.Tmdb.logoKnown(t)) {

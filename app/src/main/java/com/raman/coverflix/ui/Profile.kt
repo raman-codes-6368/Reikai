@@ -153,6 +153,7 @@ fun ProfileScreen(
             p == "security" -> SecurityPage(data, back)
             p == "privacy" -> PrivacyPage(back)
             p == "player" -> PlayerSettingsPage(back)
+            p == "notifications" -> NotificationsPage(back)
             p.startsWith("repo:") -> RepoPage(data, p.removePrefix("repo:").toIntOrNull() ?: -1, back)
             p == "developer" -> DeveloperPage(back)
             else -> AboutPage(back)
@@ -169,6 +170,8 @@ private fun SettingsPage(data: AppData, onAppearance: () -> Unit, onBack: (() ->
     PageScaffold("Settings", "Make Reikai yours", onBack) {
         item {
             val cs = MaterialTheme.colorScheme
+            var layoutDialog by remember { mutableStateOf(false) }
+            if (layoutDialog) LayoutPickerDialog(onDone = { layoutDialog = false })
             Row(
                 Modifier.fillMaxWidth().flixCard().padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -186,6 +189,10 @@ private fun SettingsPage(data: AppData, onAppearance: () -> Unit, onBack: (() ->
                 "Personalise",
                 listOf(
                     SettingItem(
+                        if (FlixLayout.isTv) Ti.DeviceTv else Ti.DeviceMobile, "Layout", "Mobile or TV interface",
+                        value = FlixLayout.summary
+                    ) { layoutDialog = true },
+                    SettingItem(
                         Ti.Palette, "Appearance", "Accent color, cards and fonts",
                         value = null, onClick = onAppearance
                     )
@@ -195,6 +202,17 @@ private fun SettingsPage(data: AppData, onAppearance: () -> Unit, onBack: (() ->
             SettingsGroup(
                 "Playback",
                 listOf(SettingItem(Ti.Adjustments, "Player", "Controls, gestures, subtitles, episodes") { onPage("player") }),
+                top = 24.dp, horizontal = 0.dp
+            )
+            NotifyPrefs.init(ctx)
+            SettingsGroup(
+                "Stay in the loop",
+                listOf(
+                    SettingItem(
+                        Ti.Bell, "Notifications", "New releases, trending titles and new anime episodes",
+                        value = if (NotifyPrefs.enabled && ReleaseNotifier.permitted(ctx)) "On" else "Off"
+                    ) { onPage("notifications") }
+                ),
                 top = 24.dp, horizontal = 0.dp
             )
             SettingsGroup(
@@ -735,6 +753,67 @@ private fun PlaybackSettings(data: AppData) {
     }
 }
 
+/** Which push notifications to get. Mirrors Android's per-channel switches, plus a "Check now" for impatient people. */
+@Composable
+private fun NotificationsPage(onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val cs = MaterialTheme.colorScheme
+    val n = NotifyPrefs
+    LaunchedEffect(Unit) { n.init(ctx) }
+    // Re-read when coming back from the system dialog / settings page.
+    var permitted by remember { mutableStateOf(ReleaseNotifier.permitted(ctx)) }
+    val owner = ctx as? androidx.lifecycle.LifecycleOwner
+    androidx.compose.runtime.DisposableEffect(owner) {
+        val obs = androidx.lifecycle.LifecycleEventObserver { _, e ->
+            if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) permitted = ReleaseNotifier.permitted(ctx)
+        }
+        owner?.lifecycle?.addObserver(obs)
+        onDispose { owner?.lifecycle?.removeObserver(obs) }
+    }
+    PageScaffold("Notifications", "Know the moment something worth watching lands", onBack) {
+        if (!permitted) item {
+            Column(Modifier.fillMaxWidth().flixCard().padding(16.dp)) {
+                Text("Notifications are blocked", fontWeight = FontWeight.Bold)
+                Text(
+                    "Android isn’t letting Reikai post alerts yet. Allow them to get new releases, trending titles and new episodes.",
+                    Modifier.padding(top = 2.dp), color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodySmall
+                )
+                FlixChip("Allow notifications", true, {
+                    (ctx as? android.app.Activity)?.let { ReleaseNotifier.requestPermission(it) }
+                }, Modifier.padding(top = 12.dp))
+            }
+        }
+        item {
+            Column(Modifier.fillMaxWidth().padding(top = if (permitted) 0.dp else 16.dp).flixCard().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                SwitchRow("Notifications", "Checked every few hours in the background. Each title is announced once.", n.enabled) {
+                    n.updateEnabled(ctx, it)
+                    if (it && !ReleaseNotifier.permitted(ctx)) (ctx as? android.app.Activity)?.let { a -> ReleaseNotifier.requestPermission(a) }
+                }
+                if (n.enabled) {
+                    SwitchRow("New releases", "Movies the day they land on streaming, and new series premieres.", n.releases) { n.updateReleases(ctx, it) }
+                    SwitchRow("Trending now", "When a title climbs into today’s top 3.", n.trending) { n.updateTrending(ctx, it) }
+                    SwitchRow(
+                        "New anime episodes", "Every new episode of anime on your list, plus premieres of popular new shows.",
+                        n.anime
+                    ) { n.updateAnime(ctx, it) }
+                }
+            }
+        }
+        if (n.enabled && permitted) item {
+            Row(Modifier.fillMaxWidth().padding(top = 16.dp).flixCard().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Check now", fontWeight = FontWeight.Bold)
+                    Text("Look for anything new right away.", color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                }
+                FlixChip("Check", false, {
+                    ReleaseNotifier.checkNow(ctx)
+                    Toast.makeText(ctx, "Checking for new releases…", Toast.LENGTH_SHORT).show()
+                })
+            }
+        }
+    }
+}
+
 @Composable
 private fun PlayerSettingsPage(onBack: () -> Unit) {
     val p = PlayerPrefs
@@ -744,6 +823,7 @@ private fun PlayerSettingsPage(onBack: () -> Unit) {
             Column(Modifier.fillMaxWidth().flixCard().padding(horizontal = 16.dp, vertical = 10.dp)) {
                 SwitchRow("Autoplay next episode", "Start the next one when an episode ends.", p.autoNext) { p.updateAutoNext(it) }
                 SwitchRow("Details while paused", "Show the You’re watching card after a few seconds.", p.pauseInfo) { p.updatePauseInfo(it) }
+                SwitchRow("Picture in picture", "Shrink the video into a floating window when you leave the app.", p.autoPip) { p.updateAutoPip(it) }
                 ChoiceRow("Episode browser", listOf(false to "Dialog", true to "Side panel"), p.episodesSidePanel) { p.updateEpisodesSidePanel(it) }
                 ChoiceRow("Hide controls after", listOf(2000 to "2s", 3500 to "3.5s", 5000 to "5s", 8000 to "8s"), p.hideAfterMs) { p.updateHideAfter(it) }
                 ChoiceRow("Seek step", listOf(5, 10, 15, 30).map { it to "${it}s" }, p.seekSeconds) { p.updateSeekSeconds(it) }
@@ -1553,7 +1633,7 @@ fun WhoIsWatching(data: AppData, onDone: () -> Unit) {
     val p by androidx.compose.animation.core.animateFloatAsState(if (shown) 1f else 0f, flixSpring(0.6f, 420f), label = "pickerPop")
     Box(
         Modifier.fillMaxSize().background(cs.background)
-            .clickable(remember { MutableInteractionSource() }, null) { },
+            .scrimClickable { },
         Alignment.Center
     ) {
         Column(

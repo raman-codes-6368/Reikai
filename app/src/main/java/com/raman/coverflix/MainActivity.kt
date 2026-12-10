@@ -34,12 +34,18 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         // Load the user's appearance settings before the first frame. Bar icon colours follow the theme (see CoverFlixTheme).
         FlixUiPrefs.init(applicationContext)
+        // Mobile / TV layout: the saved choice + device detection (also notes a launch from the TV home screen).
+        com.raman.coverflix.ui.FlixLayout.init(this, intent)
         com.raman.coverflix.ui.PlayerPrefs.init(applicationContext)
+        com.raman.coverflix.data.Imdb.init(applicationContext)
+        // Release / trending / new-episode alerts: a periodic background check (no-op if already scheduled or turned off).
+        com.raman.coverflix.ui.ReleaseNotifier.schedule(applicationContext)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT)
         )
         handleAuth(intent)
+        handleOpen(intent)
         setContent { CoverFlixTheme { CoverFlixApp() } }
     }
 
@@ -55,11 +61,35 @@ class MainActivity : ComponentActivity() {
         super.onStop()
     }
 
+    // Pressing Home / switching apps while a video plays shrinks it into a floating window (if enabled in Settings → Player).
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        // Many TV boxes have no picture-in-picture; Home there should just leave the app.
+        if (!packageManager.hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
+        com.raman.coverflix.ui.PipHost.enter?.invoke()
+    }
+
+    override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: android.content.res.Configuration) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
+        com.raman.coverflix.ui.PipHost.inPip = isInPictureInPictureMode
+    }
+
     // singleTask: the browser hands the coverflix:// sign-in redirect to the running instance.
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        com.raman.coverflix.ui.FlixLayout.init(this, intent)
         handleAuth(intent)
+        handleOpen(intent)
+    }
+
+    /** A tapped release / trending / anime notification carries the title to open. */
+    private fun handleOpen(intent: Intent?) {
+        if (intent == null) return
+        val raw = intent.getStringExtra(com.raman.coverflix.ui.ReleaseNotifier.EXTRA_OPEN) ?: return
+        intent.removeExtra(com.raman.coverflix.ui.ReleaseNotifier.EXTRA_OPEN)   // not again on recreation
+        runCatching { com.raman.coverflix.data.Title.fromJson(org.json.JSONObject(raw)) }.getOrNull()
+            ?.let { com.raman.coverflix.ui.OpenRequest.pending = it }
     }
 
     private fun handleAuth(intent: Intent?) {

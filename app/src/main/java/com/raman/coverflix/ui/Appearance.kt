@@ -35,6 +35,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -77,9 +79,22 @@ fun AppearanceScreen(onBack: () -> Unit) {
                 Column(Modifier.padding(start = 14.dp)) {
                     Text("Appearance", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black)
                     Text(
-                        "Accent color, cards and fonts", color = cs.onSurfaceVariant,
+                        "Layout, accent color, cards and fonts", color = cs.onSurfaceVariant,
                         style = MaterialTheme.typography.labelLarge
                     )
+                }
+            }
+        }
+
+        item {
+            SettingsCard("Layout") {
+                Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+                    RowHeader(
+                        if (FlixLayout.isTv) Ti.DeviceTv else Ti.DeviceMobile, "Interface",
+                        "Mobile: touch and bottom bar. TV: remote, side menu and full-screen playback." +
+                            (FlixLayout.detected?.let { " This device looks like a TV (${it.label})." } ?: "")
+                    )
+                    LayoutModeChips(Modifier.padding(horizontal = 16.dp))
                 }
             }
         }
@@ -102,8 +117,28 @@ fun AppearanceScreen(onBack: () -> Unit) {
         item {
             SettingsCard("Cards & content") {
                 ToggleRow(Ti.Bolt, "NEW / SOON tags", "Highlight fresh and upcoming titles", ui.showTags) { ui.updateShowTags(it) }
+                ToggleRow(Ti.Star, "Ratings on cards", "IMDb score on movies and series, score on anime", ui.showRatingBadge) { ui.updateShowRatingBadge(it) }
                 ToggleRow(Ti.LayoutGrid, "Compact posters", "See more titles at once", ui.compactPosters) { ui.updateCompactPosters(it) }
                 ToggleRow(Ti.Presentation, "Auto-advance hero", "Slowly rotate the featured titles", ui.heroAutoPlay) { ui.updateHeroAutoPlay(it) }
+            }
+        }
+
+        item {
+            SettingsCard("Haptics") {
+                Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
+                    RowHeader(Ti.Bolt, "Haptic feedback", "Crisp taps on buttons, tabs, toggles and the player")
+                    var strength by remember { mutableIntStateOf(FlixHaptics.strength(context)) }
+                    Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("Off" to 0, "Light" to 25, "Medium" to 55, "Strong" to 90).forEach { (label, v) ->
+                            FlixChip(label, FlixHaptics.label(strength) == label, {
+                                strength = v
+                                FlixHaptics.setStrength(context, v)
+                            }, Modifier.weight(1f))
+                        }
+                    }
+                    val view = androidx.compose.ui.platform.LocalView.current
+                    LaunchedEffect(strength) { if (strength > 0) FlixHaptics.perform(view, Haptic.CLICK, force = true) }
+                }
             }
         }
 

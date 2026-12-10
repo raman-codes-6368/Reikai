@@ -1,5 +1,6 @@
 package com.raman.coverflix.data
 
+import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -550,7 +551,7 @@ class AppData(private val prefs: Prefs) {
         var done = false
         val collector = launch {
             streamsFlow(type, id, title, episode).collect { all ->
-                latest = all.filter { lang.matches(it, title?.name) }
+                latest = all.filter { lang.matches(it, title?.name, title?.kind == Kind.ANIME || type == "anime") }
                 onList(latest)
             }
             done = true
@@ -612,13 +613,13 @@ class AppData(private val prefs: Prefs) {
     /** The next-best streams for failover during playback, taken from the last search of this title. */
     fun alternatesFor(
         type: String, id: String, episode: Int, picked: Stream,
-        lang: StreamLang = StreamLang.ANY, titleName: String? = null
+        lang: StreamLang = StreamLang.ANY, titleName: String? = null, anime: Boolean = false
     ): List<Stream> {
         val o = rankOpts
         val list = streamCache[streamKey(type, id, episode)]?.list ?: return emptyList()
         return list.filter {
             it.url != picked.url && !it.external && !SourceHealth.isBad(it.url) &&
-                (o.allowTorrent || !it.torrent) && !StreamRank.isCam(it) && lang.matches(it, titleName)
+                (o.allowTorrent || !it.torrent) && !StreamRank.isCam(it) && lang.matches(it, titleName, anime || type == "anime")
         }.take(10)
     }
 
@@ -773,14 +774,34 @@ class AppData(private val prefs: Prefs) {
         }
     }
 
-    fun liveSources(): List<LiveSource> =
-        Iptv.categories.map { LiveSource(it.first, Iptv.categoryUrl(it.second)) } + playlists.map { LiveSource(it.name, it.url) }
+    // Live TV country: "auto" follows the phone (mobile network / SIM / region), "WORLD" shows everything, else a country code.
+    private val livePrefs = prefs.appCtx.getSharedPreferences("reikai_live", Context.MODE_PRIVATE)
+    var liveCountryChoice by mutableStateOf(livePrefs.getString("country", "auto") ?: "auto")
+        private set
+    val detectedCountry: String by lazy { Iptv.detectCountry(prefs.appCtx) }
+
+    /** ISO code of the country whose channels are shown; empty means the whole world. */
+    val liveCountry: String
+        get() = when (liveCountryChoice) { "auto" -> detectedCountry; "WORLD" -> ""; else -> liveCountryChoice }
+
+    fun setLiveCountry(choice: String) {
+        liveCountryChoice = choice
+        livePrefs.edit().putString("country", choice).apply()
+    }
+
+    fun liveSources(): List<LiveSource> {
+        val cc = liveCountry
+        val base = if (cc.isEmpty()) Iptv.categories.map { LiveSource(it.first, Iptv.categoryUrl(it.second)) }
+        else listOf(LiveSource("All channels · ${Iptv.countryName(cc)}", Iptv.countryAllUrl(cc))) +
+            Iptv.categories.map { LiveSource(it.first, Iptv.countryUrl(cc, it.second)) }
+        return base + playlists.map { LiveSource(it.name, it.url) }
+    }
 
     /** Loads a playlist once, even when several rows ask for it at the same time. */
     suspend fun loadChannels(url: String) {
         if (url == LiveSource.FAV || url == LiveSource.ALL || channelCache.containsKey(url) || !channelJobs.add(url)) return
         try {
-            val list = withTimeoutOrNull(30_000) { Iptv.load(url) }
+            val list = withTimeoutOrNull(40_000) { Iptv.loadAny(url) }
             if (list != null) { channelCache[url] = list; channelFailed.remove(url) } else channelFailed[url] = true
         } catch (e: CancellationException) {
             throw e
@@ -801,6 +822,8 @@ class AppData(private val prefs: Prefs) {
     val liveHero: List<Channel>
         get() {
             val picks = ArrayList<Channel>()
+            val cc = liveCountry
+            if (cc.isNotEmpty()) return channelCache[Iptv.countryAllUrl(cc)]?.filter { it.logo != null }?.take(6).orEmpty()
             for (slug in listOf("sports", "entertainment", "news", "movies", "music")) {
                 channelCache[Iptv.categoryUrl(slug)]?.filter { it.logo != null }?.take(2)?.let { picks.addAll(it) }
             }

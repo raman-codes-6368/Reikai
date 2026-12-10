@@ -40,6 +40,22 @@ object PlayerPrefs {
     var episodesSidePanel by mutableStateOf(false)
         private set
 
+    /** Subtitle look. [subColor] is ARGB; [subBg] 0 = none, 1 = soft box, 2 = solid box; [subEdge] 0 none, 1 outline, 2 shadow, 3 raised. */
+    var subColor by mutableStateOf(0xFFFFFFFF.toInt())
+        private set
+    var subBg by mutableStateOf(0)
+        private set
+    var subEdge by mutableStateOf(1)
+        private set
+    var subBold by mutableStateOf(false)
+        private set
+    /** Distance of the subtitles from the bottom edge, as a fraction of the video height. */
+    var subPos by mutableStateOf(0.08f)
+        private set
+    /** Shrink into a floating window when the app is left while a video plays. */
+    var autoPip by mutableStateOf(true)
+        private set
+
     /** Package of the video app the external-player button opens straight away; blank = ask each time. */
     var externalPlayer by mutableStateOf("")
         private set
@@ -61,6 +77,12 @@ object PlayerPrefs {
         holdSpeed = p.getBoolean("hold_speed", true)
         episodesSidePanel = p.getBoolean("episodes_side", false)
         externalPlayer = p.getString("external_player", "") ?: ""
+        subColor = p.getInt("sub_color", 0xFFFFFFFF.toInt())
+        subBg = p.getInt("sub_bg", 0)
+        subEdge = p.getInt("sub_edge", 1)
+        subBold = p.getBoolean("sub_bold", false)
+        subPos = p.getFloat("sub_pos", 0.08f)
+        autoPip = p.getBoolean("auto_pip", true)
     }
 
     private fun save(block: SharedPreferences.Editor.() -> Unit) {
@@ -81,4 +103,14 @@ object PlayerPrefs {
     fun updateHoldSpeed(v: Boolean) { holdSpeed = v; save { putBoolean("hold_speed", v) } }
     fun updateExternalPlayer(v: String) { externalPlayer = v; save { putString("external_player", v) } }
     fun updateEpisodesSidePanel(v: Boolean) { episodesSidePanel = v; save { putBoolean("episodes_side", v) } }
+    fun updateSubColor(v: Int) { subColor = v; save { putInt("sub_color", v) } }
+    fun updateSubBg(v: Int) { subBg = v; save { putInt("sub_bg", v) } }
+    fun updateSubEdge(v: Int) { subEdge = v; save { putInt("sub_edge", v) } }
+    fun updateSubBold(v: Boolean) { subBold = v; save { putBoolean("sub_bold", v) } }
+    fun updateSubPos(v: Float) { subPos = v; save { putFloat("sub_pos", v) } }
+    fun updateAutoPip(v: Boolean) { autoPip = v; save { putBoolean("auto_pip", v) } }
+    fun resetSubtitleStyle() {
+        updateSubColor(0xFFFFFFFF.toInt()); updateSubBg(0); updateSubEdge(1); updateSubBold(false)
+        updateSubPos(0.08f); updateSubtitleSize(0.0533f)
+    }
 }

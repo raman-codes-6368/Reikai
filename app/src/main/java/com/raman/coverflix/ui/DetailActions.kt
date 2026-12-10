@@ -64,7 +64,7 @@ fun DetailActionRow(
     Row(modifier.fillMaxWidth().height(height), verticalAlignment = Alignment.CenterVertically) {
         Box(
             Modifier.weight(1f).height(height).clip(RoundedCornerShape(40.dp)).background(if (accent) cs.primary else cs.onBackground)
-                .bounceClick(onPrimary),
+                .bounceClick(Haptic.CLICK, onPrimary),
             contentAlignment = Alignment.Center
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {

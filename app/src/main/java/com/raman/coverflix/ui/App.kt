@@ -16,6 +16,11 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.zIndex
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.ui.focus.onFocusChanged
 import com.raman.coverflix.data.Channel
 import com.raman.coverflix.data.LiveSource
 import com.raman.coverflix.data.MediaCollection
@@ -37,6 +42,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.slideInVertically
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -99,6 +107,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.raman.coverflix.data.AppData
 import com.raman.coverflix.data.PlayCtx
+import com.raman.coverflix.data.PlaybackSession
 import com.raman.coverflix.data.Prefs
 import com.raman.coverflix.data.Title
 
@@ -106,10 +115,10 @@ sealed interface Route {
     data object Tabs : Route
     data object Appearance : Route
     data object Downloads : Route
-    data class Detail(val title: Title) : Route
+    data class Detail(val title: Title, val resume: Boolean = false) : Route
     data class Collection(val c: MediaCollection) : Route
     data class Channels(val src: LiveSource) : Route
-    data class Player(val url: String, val title: String, val ctx: PlayCtx? = null) : Route
+    data class Schedule(val unused: Boolean = true) : Route
 }
 
 /** False while a screen is covered by another one (or a tab is hidden): autoplaying carousels and trailers pause. */
@@ -127,9 +136,26 @@ object TrackerSignals {
     @Volatile var stoppedAt: Long = 0L
 }
 
+/**
+ * The screen the viewer left, kept in memory for as long as the process lives. When the activity is rebuilt while the
+ * process is still running (reopened after Back, recreated by Android, launcher tapped while it sat in the background),
+ * the app comes back exactly as it was: same tab, same pages, same video in the same mode at the same second, playing if
+ * it was playing. Once the process is gone this is empty, and a fresh launch starts normally (see PlaybackSession).
+ */
+private object LiveState {
+    class Snap(val tab: Int, val routes: List<Pair<Route, Int>>, val watch: WatchSession?)
+    var snap: Snap? = null
+    fun take(): Snap? = snap.also { snap = null }
+}
+
+/** A notification was tapped: the title to open once the app is on screen (set by MainActivity). */
+object OpenRequest {
+    var pending by mutableStateOf<Title?>(null)
+}
+
 /** One screen above the tabs. Identity (not data equality) so the same title can be opened twice. */
-private class NavEntry(val route: Route, val tab: Int) {
-    val p = Animatable(0f)
+private class NavEntry(val route: Route, val tab: Int, shown: Boolean = false) {
+    val p = Animatable(if (shown) 1f else 0f)
     var closing by mutableStateOf(false)
 }
 
@@ -149,16 +175,47 @@ fun CoverFlixApp() {
     val ctx = LocalContext.current
     val data = remember { AppData(Prefs(ctx.applicationContext)) }
     val haze = rememberHazeState()
+    // Process still alive (app was only in the background): come back exactly as it was left.
+    val live = remember { LiveState.take().takeIf { data.onboarded } }
+    // Process was gone: a video left open last time waits in the mini player, paused, once the app has started normally.
+    var cold by remember { mutableStateOf(if (live == null) PlaybackSession.load(ctx.applicationContext).takeIf { data.onboarded } else null) }
     // "Who's watching?" is the first thing you see on every launch, like other streaming apps (survives rotation).
-    var picking by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
+    // Coming back to a live process skips it (the profile lock below still asks again after the chosen time away).
+    var picking by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(live == null) }
     // First launch ever: full-screen tutorial + profile creation instead of the picker.
     var onboarding by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(!data.onboarded) }
     // Boot animation plays once per launch on top of everything; the app is already composed underneath it.
-    var booting by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(true) }
+    var booting by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(live == null) }
     // Screens above the tabs. The tabs themselves stay composed underneath, so going back is instant
     // and every scroll position, carousel and loaded row is exactly where you left it.
-    val stack = remember { mutableStateListOf<NavEntry>() }
-    var tab by remember { mutableIntStateOf(0) }
+    val stack = remember { mutableStateListOf<NavEntry>().also { l -> live?.routes?.forEach { (r, t) -> l.add(NavEntry(r, t, shown = true)) } } }
+    // The video (watch page, full screen or mini bar) lives above the stack and survives navigating underneath it.
+    var watch by remember { mutableStateOf(live?.watch) }
+    val watchCovers = watch?.let { it.mode != WatchMode.MINI } == true
+    // A fresh launch always opens on Movies.
+    var tab by remember { mutableIntStateOf(live?.tab ?: 0) }
+    // Leaving (activity rebuilt, Back-exit, Android reclaiming the window): remember everything for the same process.
+    // Declared before the video, so the player has already stored its position when this runs.
+    DisposableEffect(Unit) {
+        onDispose {
+            LiveState.snap = LiveState.Snap(
+                tab,
+                // A detail page opened from "Continue watching" must not start the video a second time when rebuilt.
+                stack.filter { !it.closing }.map { e -> (e.route.let { r -> if (r is Route.Detail && r.resume) r.copy(resume = false) else r }) to e.tab },
+                watch?.rebuilt()
+            )
+        }
+    }
+    // Fresh launch: once onboarding / "Who's watching?" are done, the last video appears in the mini player, paused.
+    // Only for the profile that was watching it, so nobody else's progress gets written.
+    LaunchedEffect(picking, onboarding) {
+        val c = cold ?: return@LaunchedEffect
+        if (picking || onboarding) return@LaunchedEffect
+        cold = null
+        if (watch == null && (c.profile < 0 || c.profile == data.activeProfileId)) {
+            watch = WatchSession(c.url, c.title, c.ctx, c.pos, startPaused = true).also { it.mode = WatchMode.MINI }
+        }
+    }
     val bg = MaterialTheme.colorScheme.background
     var barHidden by remember { mutableStateOf(false) }
     val scrollConn = remember {
@@ -174,9 +231,48 @@ fun CoverFlixApp() {
 
     fun push(r: Route) { stack.add(NavEntry(r, tab)) }
     fun pop() { stack.lastOrNull { !it.closing }?.closing = true }
-    fun goProfile(page: String) { stack.clear(); openProfilePage(page); tab = 3 }
+    fun goProfile(page: String) { stack.clear(); openProfilePage(page); tab = 3; watch?.mode = WatchMode.MINI }
     val open: (Title) -> Unit = { title -> data.addRecent(title); push(Route.Detail(title)) }
+    // Tapping a "continue watching" card goes straight back into the show at the right episode and second.
+    val resumeTitle: (Title) -> Unit = { title -> data.addRecent(title); push(Route.Detail(title, resume = true)) }
+    // On TV a video goes straight to full screen (Back still steps to the watch page, then the mini player).
+    fun play(url: String, name: String, pc: PlayCtx?) {
+        watch = WatchSession(url, name, pc, 0L).also { if (FlixLayout.isTv) it.mode = WatchMode.FULL }
+    }
+    /** Closing the player on purpose: the saved session ends here, so the next launch starts at home like normal. */
+    fun closeWatch() { PlaybackSession.clear(ctx.applicationContext); watch = null }
+
+    // Double-press Back to exit, on every tab. Registered before everything else, so it has the lowest priority:
+    // search bars, profile pages, detail screens, the watch page and its panels all get Back first.
+    val activity = ctx as? android.app.Activity
+    var exitArmed by remember { mutableStateOf(false) }
+    val atRoot = top == null && !picking && !onboarding && !booting && (watch == null || watch?.mode == WatchMode.MINI)
+    // First start (or first start after this update): ask Mobile or TV once the boot animation is done.
+    val askLayout = !booting && !FlixLayout.chosen
+    val tv = FlixLayout.isTv
+    LaunchedEffect(exitArmed) { if (exitArmed) { delay(2_000); exitArmed = false } }
+    BackHandler(enabled = atRoot) {
+        if (exitArmed) activity?.finish() else exitArmed = true
+    }
     BackHandler(enabled = top != null) { pop() }
+
+    // A tapped notification opens its title (after the picker, which sits on top anyway).
+    val openReq = OpenRequest.pending
+    LaunchedEffect(openReq) {
+        if (openReq != null) {
+            watch?.let { if (it.mode != WatchMode.MINI) it.mode = WatchMode.MINI }
+            tab = if (openReq.kind == com.raman.coverflix.data.Kind.ANIME) 1 else 0
+            open(openReq)
+            OpenRequest.pending = null
+        }
+    }
+    // Ask once for permission to post release / trending / airing alerts, after the first screens are out of the way.
+    LaunchedEffect(picking, onboarding, booting) {
+        if (!picking && !onboarding && !booting) {
+            delay(1_200)
+            activity?.let { ReleaseNotifier.askPermissionOnce(it) }
+        }
+    }
 
     // Back from an AniList / MyAnimeList sign-in.
     val redirect = AuthRedirect.pending
@@ -218,14 +314,21 @@ fun CoverFlixApp() {
         UpdateChecker.autoCheck(ctx.applicationContext)?.let { pendingUpdate = it }
     }
 
-    CompositionLocalProvider(LocalHaze provides haze) {
+    CompositionLocalProvider(
+        LocalHaze provides haze, LocalHapticFeedback provides rememberFlixHapticFeedback(),
+        LocalMiniInset provides 0.dp,
+        // TV: every plain clickable shows the white focus ring instead of a ripple nobody can see from the couch.
+        LocalIndication provides (if (tv) FocusRing else LocalIndication.current)
+    ) {
         Box(Modifier.fillMaxSize().background(bg)) {
             Box(Modifier.fillMaxSize().nestedScroll(scrollConn)) {
                 TabsHost(
-                    data, tab, { tab = it }, active = top == null,
+                    data, tab, { tab = it }, active = top == null && !watchCovers && !picking && !onboarding && !booting && !askLayout,
                     onOpen = open,
+                    onResume = resumeTitle,
+                    onSchedule = { push(Route.Schedule()) },
                     onCollection = { push(Route.Collection(it)) },
-                    onPlayChannel = { ch -> push(Route.Player(ch.url, ch.name)) },
+                    onPlayChannel = { ch -> play(ch.url, ch.name, null) },
                     onSeeAll = { push(Route.Channels(it)) },
                     onAccounts = { goProfile("accounts") },
                     onPlaylists = { goProfile("playlists") },
@@ -237,24 +340,49 @@ fun CoverFlixApp() {
             }
             stack.toList().forEach { e ->
                 key(e) {
-                    NavLayer(e, active = e === top, bg = bg, onRemove = { stack.remove(e) }) {
+                    NavLayer(e, active = e === top && !watchCovers && !askLayout, bg = bg, onRemove = { stack.remove(e) }) {
                         when (val r = e.route) {
                             Route.Tabs -> Unit
                             Route.Appearance -> TabTheme(3) { AppearanceScreen(onBack = { pop() }) }
-                            Route.Downloads -> TabTheme(e.tab) { DownloadsScreen(onBack = { pop() }, onPlay = { url, name, pc -> push(Route.Player(url, name, pc)) }) }
+                            Route.Downloads -> TabTheme(e.tab) { DownloadsScreen(onBack = { pop() }, onPlay = { url, name, pc -> play(url, name, pc) }) }
+                            is Route.Schedule -> TabTheme(1) { ScheduleScreen(data, onBack = { pop() }, onOpen = open) }
                             is Route.Detail -> DetailScreen(
-                                r.title, data, onBack = { pop() }, onOpen = open,
-                                onPlay = { url, name, pc -> push(Route.Player(url, name, pc)) },
+                                r.title, data, onBack = { pop() }, onOpen = open, autoResume = r.resume,
+                                onPlay = { url, name, pc -> play(url, name, pc) },
                                 onSources = { goProfile("sources") }
                             )
                             is Route.Collection -> TabTheme(e.tab) { CollectionScreen(r.c, data, onBack = { pop() }, onOpen = open) }
                             is Route.Channels -> TabTheme(2) {
-                                ChannelsScreen(data, r.src, onBack = { pop() }, onPlay = { ch -> push(Route.Player(ch.url, ch.name)) })
+                                ChannelsScreen(data, r.src, onBack = { pop() }, onPlay = { ch -> play(ch.url, ch.name, null) })
                             }
-                            is Route.Player -> PlayerScreen(r.url, r.title, r.ctx, data, onBack = { pop() })
                         }
                     }
                 }
+            }
+            // Bottom nav is covered by detail screens; on the tabs the mini bar sits just above it.
+            val miniBottom by animateDpAsState(
+                if (top != null) 0.dp else if (tv) 24.dp else if (barHidden) 76.dp else 100.dp, spring(dampingRatio = 1f, stiffness = 400f), label = "miniBottom"
+            )
+            watch?.let { s ->
+                key(s) {
+                    // The mini player stays reachable from the tabs with the remote, so it never blocks focus.
+                    Box(Modifier.fillMaxSize().tvLayer(active = s.mode != WatchMode.MINI && !askLayout, block = false)) {
+                        WatchOverlay(s, data, miniBottom, onClose = { closeWatch() }, onOpenTitle = { t -> s.mode = WatchMode.MINI; open(t) })
+                    }
+                }
+            }
+            AnimatedVisibility(
+                visible = exitArmed, modifier = Modifier.align(Alignment.BottomCenter),
+                enter = fadeIn(tween(160)) + slideInVertically(tween(220)) { it / 2 }, exit = fadeOut(tween(200))
+            ) {
+                val pill = RoundedCornerShape(50)
+                Text(
+                    "Press back again to exit",
+                    Modifier.navigationBarsPadding().padding(bottom = if (tv) 40.dp else if (watch != null) 176.dp else 112.dp)
+                        .shadow(10.dp, pill).clip(pill).background(Color(0xE6111113)).border(0.5.dp, Color.White.copy(alpha = 0.12f), pill)
+                        .padding(horizontal = 20.dp, vertical = 11.dp),
+                    color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold
+                )
             }
             data.listTarget?.let { t -> ListStatusDialog(data, t, onClose = { data.listTarget = null }) }
             data.trackTarget?.let { t ->
@@ -263,7 +391,8 @@ fun CoverFlixApp() {
             if (onboarding) OnboardingScreen(data) { data.completeOnboarding(); onboarding = false; picking = false }
             else if (picking) WhoIsWatching(data) { picking = false }
             if (booting) ReikaiBootSplash { booting = false }
-            if (!booting && !picking && !onboarding) pendingUpdate?.let { ReikaiUpdateDialog(it) { pendingUpdate = null } }
+            if (!booting && !picking && !onboarding && !askLayout) pendingUpdate?.let { ReikaiUpdateDialog(it) { pendingUpdate = null } }
+            if (askLayout) LayoutPickerDialog(onDone = { })
         }
     }
 }
@@ -284,6 +413,7 @@ private fun NavLayer(e: NavEntry, active: Boolean, bg: Color, onRemove: () -> Un
                 compositingStrategy = CompositingStrategy.ModulateAlpha
             }
             .background(bg)
+            .tvLayer(active)
     ) {
         CompositionLocalProvider(LocalRouteActive provides active) { content() }
     }
@@ -296,7 +426,8 @@ private fun NavLayer(e: NavEntry, active: Boolean, bg: Color, onRemove: () -> Un
 @Composable
 private fun TabsHost(
     data: AppData, tab: Int, onTab: (Int) -> Unit, active: Boolean,
-    onOpen: (Title) -> Unit, onCollection: (MediaCollection) -> Unit, onPlayChannel: (Channel) -> Unit,
+    onOpen: (Title) -> Unit, onResume: (Title) -> Unit, onSchedule: () -> Unit,
+    onCollection: (MediaCollection) -> Unit, onPlayChannel: (Channel) -> Unit,
     onSeeAll: (LiveSource) -> Unit, onAccounts: () -> Unit, onPlaylists: () -> Unit,
     onAppearance: () -> Unit, onSwitchProfile: () -> Unit, onDownloads: () -> Unit,
     barHidden: Boolean = false
@@ -310,8 +441,12 @@ private fun TabsHost(
     val selectedIndex = displayed.indexOf(tab)
 
     val haze = LocalHaze.current
-    Box(Modifier.fillMaxSize()) {
-      Box(Modifier.fillMaxSize().then(if (haze != null) Modifier.hazeSource(haze) else Modifier)) {
+    val tv = FlixLayout.isTv
+    Box(Modifier.fillMaxSize().tvLayer(active)) {
+      Box(
+          Modifier.fillMaxSize().padding(start = if (tv) TvRailWidth else 0.dp)
+              .then(if (haze != null) Modifier.hazeSource(haze) else Modifier)
+      ) {
         // Every visited tab stays composed (scroll, carousels and loaded rows survive),
         // but only the selected one is measured and placed. Switching is instant: no cross-fade, no re-measure of
         // hidden lists, no half-transparent frames while two heavy screens are drawn on top of each other.
@@ -325,8 +460,8 @@ private fun TabsHost(
                                 TabTheme(i) {
                                     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                                         when (i) {
-                                            0 -> HomeScreen(data, homeState, onOpen, onCollection, onDownloads)
-                                            1 -> AnimeScreen(data, animeState, onOpen, onCollection, onAccounts, onDownloads)
+                                            0 -> HomeScreen(data, homeState, onOpen, onCollection, onDownloads, onResume)
+                                            1 -> AnimeScreen(data, animeState, onOpen, onCollection, onAccounts, onDownloads, onResume, onSchedule)
                                             2 -> LiveScreen(data, liveState, onPlayChannel, onSeeAll, onPlaylists, onDownloads)
                                             else -> ProfileScreen(data, onOpen, onAppearance, onSwitchProfile)
                                         }
@@ -343,8 +478,12 @@ private fun TabsHost(
         }
       }
         TabTheme(tab) {
-            ProgressiveBlurEdge(top = false, height = 150.dp, modifier = Modifier.align(Alignment.BottomCenter).zIndex(2f))
-            FlixBottomBar(tab, onTab, data.activeProfile, barHidden, Modifier.align(Alignment.BottomCenter).zIndex(3f))
+            if (tv) {
+                FlixSideRail(tab, onTab, data.activeProfile, Modifier.align(Alignment.CenterStart).zIndex(3f))
+            } else {
+                ProgressiveBlurEdge(top = false, height = 150.dp, modifier = Modifier.align(Alignment.BottomCenter).zIndex(2f))
+                FlixBottomBar(tab, onTab, data.activeProfile, barHidden, Modifier.align(Alignment.BottomCenter).zIndex(3f))
+            }
         }
     }
 }
@@ -358,7 +497,6 @@ private fun TabsHost(
 @Composable
 private fun FlixBottomBar(selected: Int, onSelect: (Int) -> Unit, profile: com.raman.coverflix.data.UserProfile, collapsed: Boolean, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
-    val haptic = LocalHapticFeedback.current
     val haze = LocalHaze.current
     val accent by animateColorAsState(cs.primary, tween(250, easing = FlixMotion.Standard), label = "navAccent")
     val shape = RoundedCornerShape(FlixDims.navRadius)
@@ -410,8 +548,8 @@ private fun FlixBottomBar(selected: Int, onSelect: (Int) -> Unit, profile: com.r
                     Column(
                         Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(50))
                             .semantics { role = Role.Tab; this.selected = sel }
-                            .bounceClick {
-                                if (!sel) { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onSelect(i) }
+                            .bounceClick(if (sel) Haptic.TICK else Haptic.CLICK) {
+                                if (!sel) onSelect(i)
                             },
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
                     ) {
@@ -444,6 +582,72 @@ private fun FlixBottomBar(selected: Int, onSelect: (Int) -> Unit, profile: com.r
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+
+/** Collapsed width of the TV side rail; the tab content is inset by this much. */
+private val TvRailWidth = 80.dp
+private val TvRailExpanded = 236.dp
+
+/**
+ * TV navigation: a slim icon rail on the left that widens with labels while it holds focus (Google TV style).
+ * Focused item = solid white pill with dark content; the current tab keeps an accent tint. OK / click switches tab.
+ */
+@Composable
+private fun FlixSideRail(selected: Int, onSelect: (Int) -> Unit, profile: com.raman.coverflix.data.UserProfile, modifier: Modifier = Modifier) {
+    val cs = MaterialTheme.colorScheme
+    var railFocused by remember { mutableStateOf(false) }
+    val w by animateDpAsState(if (railFocused) TvRailExpanded else TvRailWidth, spring(dampingRatio = 1f, stiffness = 520f), label = "railWidth")
+    val scrim by animateFloatAsState(if (railFocused) 1f else 0f, tween(200), label = "railScrim")
+    Box(
+        modifier.fillMaxHeight().width(w)
+            .background(
+                Brush.horizontalGradient(
+                    0f to Color.Black,
+                    0.55f to Color.Black.copy(alpha = 0.55f + 0.4f * scrim),
+                    1f to Color.Black.copy(alpha = 0.85f * scrim)
+                )
+            )
+            .onFocusChanged { railFocused = it.hasFocus }
+    ) {
+        Column(
+            Modifier.fillMaxHeight().padding(horizontal = 16.dp, vertical = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)
+        ) {
+            tabs.forEachIndexed { i, tab ->
+                val sel = i == selected
+                val src = remember { MutableInteractionSource() }
+                val focused by src.collectIsFocusedAsState()
+                val bgc by animateColorAsState(
+                    when { focused -> Color.White; sel -> cs.primary.copy(alpha = 0.22f); else -> Color.Transparent },
+                    tween(140), label = "railItemBg"
+                )
+                val fg = when { focused -> Color.Black; sel -> cs.primary; else -> Color.White.copy(alpha = 0.62f) }
+                Row(
+                    Modifier.height(48.dp).then(if (railFocused) Modifier.fillMaxWidth() else Modifier.width(48.dp))
+                        .clip(RoundedCornerShape(50)).background(bgc)
+                        .semantics { role = Role.Tab; this.selected = sel }
+                        .clickable(interactionSource = src, indication = null) { if (!sel) onSelect(i) }
+                        .padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(Modifier.size(24.dp), Alignment.Center) {
+                        if (tab.isProfile) {
+                            Box(Modifier.size(24.dp).border(1.5.dp, fg, CircleShape).padding(2.dp), Alignment.Center) {
+                                ProfilePic(profile, 20.dp, circle = true, ring = false)
+                            }
+                        } else {
+                            Icon(if (sel || focused) tab.iconSolid!! else tab.icon!!, tab.label, Modifier.size(24.dp), tint = fg)
+                        }
+                    }
+                    if (railFocused) Text(
+                        tab.label, Modifier.padding(start = 14.dp), color = fg, maxLines = 1, softWrap = false,
+                        style = MaterialTheme.typography.titleSmall, fontWeight = if (sel || focused) FontWeight.Bold else FontWeight.SemiBold
+                    )
                 }
             }
         }

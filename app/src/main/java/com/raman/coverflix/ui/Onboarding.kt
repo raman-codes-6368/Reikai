@@ -98,7 +98,7 @@ fun OnboardingScreen(data: AppData, onDone: () -> Unit) {
 
     Box(
         Modifier.fillMaxSize().background(cs.background)
-            .clickable(remember { MutableInteractionSource() }, null) { }
+            .scrimClickable { }
             .drawBehind {
                 drawRect(
                     Brush.radialGradient(

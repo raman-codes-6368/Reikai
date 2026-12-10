@@ -27,8 +27,8 @@ android {
         applicationId = "com.raman.coverflix"
         minSdk = 26
         targetSdk = 37
-        versionCode = 5
-        versionName = "0.1.3"
+        versionCode = 6
+        versionName = "0.1.4"
 
         buildConfigField("String", "ANILIST_CLIENT_ID", "\"${oauthId("ANILIST_CLIENT_ID")}\"")
         buildConfigField("String", "MAL_CLIENT_ID", "\"${oauthId("MAL_CLIENT_ID")}\"")
@@ -91,6 +91,8 @@ dependencies {
     implementation(libs.androidx.media3.common)
 
     implementation("io.coil-kt:coil-compose:2.7.0")
+    // Background checks for release / trending / new-episode notifications
+    implementation("androidx.work:work-runtime-ktx:2.10.1")
     implementation("com.google.zxing:core:3.5.3")
     // progressive backdrop blur for the top / bottom bars (falls back to a plain scrim below Android 12)
     implementation("dev.chrisbanes.haze:haze:1.6.10")

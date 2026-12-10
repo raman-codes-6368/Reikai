@@ -94,10 +94,18 @@ object PlayerEngine {
         val renderers = DefaultRenderersFactory(context)
             .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
             .setEnableDecoderFallback(true)
+            // Software-decode what hardware refuses, prefer the platform's decoders for AC3 / E-AC3 where present.
+            .setEnableAudioTrackPlaybackParams(true)
         val selector = DefaultTrackSelector(context).also {
             it.setParameters(
                 it.buildUponParameters()
                     .setAllowVideoMixedMimeTypeAdaptiveness(true)
+                    // Audio: only ever pick a track this phone can decode (a lone AC3 / DTS / TrueHD track used to
+                    // be chosen and played as silence), mix formats freely, and downmix to what the speakers take.
+                    .setAllowAudioMixedMimeTypeAdaptiveness(true)
+                    .setConstrainAudioChannelCountToDeviceCapabilities(true)
+                    .setExceedAudioConstraintsIfNecessary(true)
+                    .setExceedRendererCapabilitiesIfNecessary(false)
                     .setViewportSizeToPhysicalDisplaySize(context, true)
                     .build()
             )
@@ -109,6 +117,13 @@ object PlayerEngine {
             .setMediaSourceFactory(sources)
             .setTrackSelector(selector)
             .setLoadControl(loadControl())
+            // Proper audio session: movie usage, audio focus (other apps duck / pause), pause when headphones unplug.
+            .setAudioAttributes(
+                androidx.media3.common.AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build(),
+                true
+            )
+            .setHandleAudioBecomingNoisy(true)
             .build()
     }
 }

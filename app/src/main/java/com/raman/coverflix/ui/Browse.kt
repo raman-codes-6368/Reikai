@@ -161,7 +161,8 @@ fun CollectionScreen(c: MediaCollection, data: AppData, onBack: () -> Unit, onOp
 @Composable
 fun AnimeScreen(
     data: AppData, listState: LazyListState, onOpen: (Title) -> Unit,
-    onCollection: (MediaCollection) -> Unit, onAccounts: () -> Unit, onDownloads: () -> Unit = {}
+    onCollection: (MediaCollection) -> Unit, onAccounts: () -> Unit, onDownloads: () -> Unit = {},
+    onResume: (Title) -> Unit = onOpen, onSchedule: () -> Unit = {}
 ) {
     LaunchedEffect(Unit) { data.loadAnime() }
     val genres = remember { com.raman.coverflix.data.Feeds.animeGenres }
@@ -176,32 +177,43 @@ fun AnimeScreen(
             listState, "Anime", "Trending, seasonal & your lists", Ti.Sparkles,
             refreshing = data.animeRefreshing, onRefresh = { data.refreshAnime() },
             topActions = { solid ->
+                GlassIconButton(Ti.CalendarEvent, "Airing schedule", onSchedule, solid = solid)
                 GlassIconButton(Ti.Download, "Downloads", onDownloads, solid = solid)
                 GlassIconButton(Ti.Search, "Search anime", { searching = true }, solid = solid)
             },
             hero = { h, stretch, off -> HeroPager(hero, h, stretch, off, pager, data, onOpen, preferPoster = true) }
         ) {
-            val watching = data.library.filter { it.status == ListStatus.WATCHING || it.status == ListStatus.REWATCHING }
-            val planning = data.library.filter { it.status == ListStatus.PLANNING }
+            val watchingStatuses = setOf(ListStatus.WATCHING, ListStatus.REWATCHING)
+            // One list per service when both are signed in; a single list otherwise.
+            val aniWatching = data.library.filter { it.fromAni && it.status in watchingStatuses }
+            val malWatching = data.library.filter { it.fromMal && it.status in watchingStatuses }
+            val aniPlanning = data.library.filter { it.fromAni && it.status == ListStatus.PLANNING }
+            val malPlanning = data.library.filter { it.fromMal && it.status == ListStatus.PLANNING }
             if (!data.trackerConnected) item(key = "connect") { ConnectAnimeCard(data, onAccounts) }
-            if (watching.isNotEmpty()) item(key = "watching") {
-                Column(Modifier.padding(top = FlixDims.sectionGap)) {
-                    SectionHeaderRow("Continue watching")
-                    LazyRow(contentPadding = PaddingValues(horizontal = FlixDims.screenPad), horizontalArrangement = Arrangement.spacedBy(FlixDims.cardGap)) {
-                        items(watching.take(20), key = { it.title.key }) { e ->
-                            LandscapeCard(
-                                e.title, { onOpen(e.title) }, progress = e.fraction,
-                                caption = if (e.total > 0) "Episode ${e.progress} of ${e.total}" else "Episode ${e.progress}"
-                            )
+            item(key = "schedule") { ScheduleBanner(onSchedule) }
+            listOf(
+                Triple("AniList", aniWatching, aniPlanning),
+                Triple("MyAnimeList", malWatching, malPlanning)
+            ).forEach { (service, watching, planning) ->
+                if (watching.isNotEmpty()) item(key = "watching-$service") {
+                    Column(Modifier.padding(top = FlixDims.sectionGap)) {
+                        SectionHeaderRow("Continue watching · $service")
+                        LazyRow(contentPadding = PaddingValues(horizontal = FlixDims.screenPad), horizontalArrangement = Arrangement.spacedBy(FlixDims.cardGap)) {
+                            items(watching.take(20), key = { it.title.key }) { e ->
+                                LandscapeCard(
+                                    e.title, { onResume(e.title) }, progress = e.fraction,
+                                    caption = if (e.total > 0) "Episode ${e.progress} of ${e.total}" else "Episode ${e.progress}"
+                                )
+                            }
                         }
                     }
                 }
-            }
-            if (planning.isNotEmpty()) item(key = "planning") {
-                SectionRow(
-                    "Plan to watch", planning.take(24).map { it.title }, onOpen,
-                    isSaved = { data.isWatched(it) }, onToggle = { data.toggleWatch(it) }
-                )
+                if (planning.isNotEmpty()) item(key = "planning-$service") {
+                    SectionRow(
+                        "Plan to watch · $service", planning.take(24).map { it.title }, onOpen,
+                        isSaved = { data.isWatched(it) }, onToggle = { data.toggleWatch(it) }
+                    )
+                }
             }
             item(key = "genres") {
                 BrowseChips("Browse by genre", genres.map { it.name }) { i ->
@@ -227,6 +239,26 @@ fun AnimeScreen(
 }
 
 /** Shown while no AniList / MyAnimeList account is connected: one tap per service goes straight to its sign-in page. */
+/** Entry point to the airing schedule: what is releasing today and through the week. */
+@Composable
+private fun ScheduleBanner(onSchedule: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp).fillMaxWidth().clip(RoundedCornerShape(28.dp))
+            .background(cs.surfaceContainer).bounceClick(onSchedule).padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(46.dp).clip(RoundedCornerShape(16.dp)).background(cs.primaryContainer), Alignment.Center) {
+            Icon(Ti.CalendarEvent, null, Modifier.size(24.dp), tint = cs.onPrimaryContainer)
+        }
+        Column(Modifier.weight(1f).padding(start = 14.dp)) {
+            Text("Airing schedule", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text("New episodes releasing today and this week", color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        }
+        Icon(Ti.ChevronRight, null, tint = cs.onSurfaceVariant)
+    }
+}
+
 @Composable
 private fun ConnectAnimeCard(data: AppData, onAccounts: () -> Unit) {
     val cs = MaterialTheme.colorScheme

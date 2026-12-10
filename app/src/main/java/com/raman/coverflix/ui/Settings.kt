@@ -47,7 +47,7 @@ fun FlixDialog(onDismiss: () -> Unit, content: @Composable () -> Unit) {
         LaunchedEffect(Unit) { shown = true }
         val p by animateFloatAsState(if (shown) 1f else 0f, flixSpring(0.85f, 500f), label = "dialogPop")
         Box(
-            Modifier.fillMaxSize().clickable(remember { MutableInteractionSource() }, null) { onDismiss() },
+            Modifier.fillMaxSize().scrimClickable { onDismiss() },
             contentAlignment = Alignment.Center
         ) {
             Box(
@@ -61,7 +61,7 @@ fun FlixDialog(onDismiss: () -> Unit, content: @Composable () -> Unit) {
                     .clip(RoundedCornerShape(24.dp))
                     .background(MaterialTheme.colorScheme.surfaceContainerHigh)
                     .border(0.75.dp, CardBorderColor, RoundedCornerShape(24.dp))
-                    .clickable(remember { MutableInteractionSource() }, null) { }
+                    .scrimClickable { }
             ) { content() }
         }
     }

@@ -39,7 +39,8 @@ object Tmdb {
             year = date.take(4),
             rating = o.optDouble("vote_average", 0.0),
             released = date.take(10),
-            status = if (date.length >= 10 && date.take(10) > LocalDate.now().toString()) "Upcoming" else ""
+            status = if (date.length >= 10 && date.take(10) > LocalDate.now().toString()) "Upcoming" else "",
+            origLang = o.optString("original_language")
         )
     }
 

@@ -94,15 +94,19 @@ fun StreamPickerSheet(
 /** Asked before any source is searched. */
 @Composable
 private fun LanguageScreen(title: Title, anime: Boolean, onClose: () -> Unit, onChoose: (StreamLang) -> Unit) {
-    val dubSub = listOf(StreamLang.SUBBED, StreamLang.DUBBED)
-    val options = if (anime) dubSub else StreamLang.entries - dubSub.toSet()
+    val hide = setOf(StreamLang.SUBBED, StreamLang.DUBBED)
+    val original = title.originalLang
+    fun isOriginal(l: StreamLang) = l != StreamLang.ANY && original.isNotBlank() &&
+        (l.code.equals(original.take(2), true) || (original.length > 3 && l.code.equals(original.substringBefore('-'), true)))
+    // The language the content was made in comes first and is marked "(Original)".
+    val options = (StreamLang.entries - hide).sortedWith(compareBy({ if (isOriginal(it)) 0 else if (it == StreamLang.ANY) 2 else 1 }))
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding()) {
         Row(Modifier.padding(12.dp)) { GlassIconButton(Ti.ArrowLeft, "Back", onClose) }
         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(title.name, color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
-            Text(if (anime) "Subbed or dubbed?" else "Choose audio language", Modifier.padding(top = 8.dp, bottom = 20.dp), color = Color.White.copy(alpha = 0.72f))
+            Text("Choose audio language", Modifier.padding(top = 8.dp, bottom = 20.dp), color = Color.White.copy(alpha = 0.72f))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                options.forEach { l -> FlixChip(l.label, false, { onChoose(l) }) }
+                options.forEach { l -> FlixChip(if (isOriginal(l)) "${l.label} (Original)" else l.label, false, { onChoose(l) }) }
             }
         }
     }
@@ -139,7 +143,7 @@ private fun StreamsFullScreen(
             // Nothing playable, or the viewer asked to choose: show the list (the search so far is cached, so it carries on).
             manual = true
         }
-        data.streamsFlow(req.type, req.id, title, req.episode).collect { all -> streams = all.filter { lang.matches(it, title.name) } }
+        data.streamsFlow(req.type, req.id, title, req.episode).collect { all -> streams = all.filter { lang.matches(it, title.name, title.kind == Kind.ANIME || req.type == "anime") } }
         done = true
     }
     LaunchedEffect(title.key, data.tmdbKey) {
@@ -304,7 +308,7 @@ fun StreamPickerContent(
 
     LaunchedEffect(req) {
         launch { subs = runCatching { data.subtitlesFor(req.type, req.id) }.getOrDefault(emptyList()) }
-        data.streamsFlow(req.type, req.id, title, req.episode).collect { all -> streams = all.filter { lang.matches(it, title.name) } }
+        data.streamsFlow(req.type, req.id, title, req.episode).collect { all -> streams = all.filter { lang.matches(it, title.name, title.kind == Kind.ANIME || req.type == "anime") } }
         done = true
     }
 
@@ -400,7 +404,7 @@ private fun StreamCard(st: Stream, best: Boolean, current: Boolean, onClick: () 
     val file = remember(st) { st.title.lines().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty() }
     val highlight = best || current
     Row(
-        Modifier.fillMaxWidth().bounceClick(onClick).clip(shape)
+        Modifier.fillMaxWidth().bounceClick(Haptic.CLICK, onClick).clip(shape)
             .background(if (current) cs.primary.copy(alpha = 0.14f) else PlTile)
             .then(if (current) Modifier.border(1.dp, cs.primary.copy(alpha = 0.7f), shape) else Modifier)
             .padding(14.dp),

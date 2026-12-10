@@ -65,6 +65,42 @@ object AniList {
 
     suspend fun search(q: String): List<Title> = browse(sort = "SEARCH_MATCH", search = q)
 
+    /** One episode going on air: [title] is the show, [episode] the number, [airingAt] epoch seconds. */
+    data class Airing(val title: Title, val episode: Int, val airingAt: Long)
+
+    private val SCHEDULE_Q = """
+        query(${'$'}from:Int,${'$'}to:Int,${'$'}page:Int){
+          Page(page:${'$'}page,perPage:50){
+            pageInfo{hasNextPage}
+            airingSchedules(airingAt_greater:${'$'}from,airingAt_lesser:${'$'}to,sort:TIME){
+              episode airingAt media{ $LITE isAdult }
+            }
+          }
+        }
+    """
+
+    /** Every episode airing between [fromSec] and [toSec] (epoch seconds), soonest first. */
+    suspend fun schedule(fromSec: Long, toSec: Long): List<Airing> {
+        val out = ArrayList<Airing>()
+        var page = 1
+        while (page <= 8) {
+            val vars = JSONObject().put("from", fromSec).put("to", toSec).put("page", page)
+            val body = JSONObject().put("query", SCHEDULE_Q).put("variables", vars).toString()
+            val pg = JSONObject(Http.postJson(URL, body)).optJSONObject("data")?.optJSONObject("Page") ?: break
+            val arr = pg.optJSONArray("airingSchedules")
+            if (arr != null) for (i in 0 until arr.length()) {
+                val o = arr.getJSONObject(i)
+                val media = o.optJSONObject("media") ?: continue
+                if (media.optBoolean("isAdult")) continue
+                val t = parse(media) ?: continue
+                out.add(Airing(t, o.optInt("episode"), o.optLong("airingAt")))
+            }
+            if (pg.optJSONObject("pageInfo")?.optBoolean("hasNextPage") != true) break
+            page++
+        }
+        return out.sortedBy { it.airingAt }
+    }
+
     private fun formatLabel(f: String?) = when (f) {
         "TV" -> "TV"; "TV_SHORT" -> "Short"; "MOVIE" -> "Movie"; "OVA" -> "OVA"; "ONA" -> "ONA"
         "SPECIAL" -> "Special"; "MUSIC" -> "Music"; else -> ""

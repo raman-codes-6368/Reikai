@@ -2,6 +2,7 @@ package com.raman.coverflix.ui
 
 import android.annotation.SuppressLint
 import android.view.MotionEvent
+import android.view.View
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.view.TextureView
@@ -45,14 +46,14 @@ fun youtubeId(url: String): String? =
 @Composable
 fun TrailerSurface(
     videoId: String, muted: Boolean, play: Boolean, modifier: Modifier = Modifier,
-    onEnded: () -> Unit = {}, onPlaying: () -> Unit
+    visible: Boolean = true, onEnded: () -> Unit = {}, onPlaying: () -> Unit
 ) {
     // null = still resolving, Source = direct stream, false = direct playback failed (use the web player)
     var state by remember(videoId) { mutableStateOf<Any?>(null) }
     LaunchedEffect(videoId) { state = YouTubeTrailer.resolve(videoId) ?: false }
     when (val s = state) {
-        is YouTubeTrailer.Source -> DirectTrailerSurface(s, muted, play, modifier, onEnded, onFailed = { state = false }, onPlaying = onPlaying)
-        false -> WebTrailerSurface(videoId, muted, play, modifier, onPlaying)
+        is YouTubeTrailer.Source -> DirectTrailerSurface(s, muted, play, visible, modifier, onEnded, onFailed = { state = false }, onPlaying = onPlaying)
+        false -> WebTrailerSurface(videoId, muted, play, visible, modifier, onPlaying)
         else -> {}
     }
 }
@@ -60,7 +61,7 @@ fun TrailerSurface(
 @OptIn(UnstableApi::class)
 @Composable
 private fun DirectTrailerSurface(
-    src: YouTubeTrailer.Source, muted: Boolean, play: Boolean, modifier: Modifier,
+    src: YouTubeTrailer.Source, muted: Boolean, play: Boolean, visible: Boolean, modifier: Modifier,
     onEnded: () -> Unit, onFailed: () -> Unit, onPlaying: () -> Unit
 ) {
     val ctx = LocalContext.current
@@ -91,7 +92,13 @@ private fun DirectTrailerSurface(
         }
         exo.addListener(l)
         lifecycle.addObserver(obs)
-        onDispose { lifecycle.removeObserver(obs); exo.removeListener(l); exo.release() }
+        onDispose {
+            lifecycle.removeObserver(obs); exo.removeListener(l)
+            // stop + drop the surface first: release() then has nothing in flight and returns quickly instead of
+            // blocking the main thread at the end of the back animation (a visible hitch on the screen underneath).
+            runCatching { exo.stop(); exo.clearVideoSurface() }
+            exo.release()
+        }
     }
     LaunchedEffect(exo, muted) { exo.volume = if (muted) 0f else 1f }
     LaunchedEffect(exo, play) {
@@ -135,7 +142,8 @@ private fun DirectTrailerSurface(
                 exo.setVideoTextureView(this)
                 texture.value = this
             }
-        }
+        },
+        update = { it.visibility = if (visible) View.VISIBLE else View.INVISIBLE }
     )
 }
 
@@ -145,7 +153,7 @@ private fun DirectTrailerSurface(
  */
 @SuppressLint("SetJavaScriptEnabled", "ViewConstructor")
 @Composable
-private fun WebTrailerSurface(videoId: String, muted: Boolean, play: Boolean, modifier: Modifier = Modifier, onPlaying: () -> Unit) {
+private fun WebTrailerSurface(videoId: String, muted: Boolean, play: Boolean, visible: Boolean, modifier: Modifier = Modifier, onPlaying: () -> Unit) {
     val ctx = LocalContext.current
     val onPlay = rememberUpdatedState(onPlaying)
     val web = remember(videoId) {
@@ -155,6 +163,10 @@ private fun WebTrailerSurface(videoId: String, muted: Boolean, play: Boolean, mo
             override fun dispatchTouchEvent(ev: MotionEvent?): Boolean = false
         }.apply {
             setBackgroundColor(0xFF000000.toInt())
+            // Never a D-pad stop on TV: the remote would get stuck inside the YouTube page.
+            isFocusable = false
+            isFocusableInTouchMode = false
+            descendantFocusability = android.view.ViewGroup.FOCUS_BLOCK_DESCENDANTS
             isVerticalScrollBarEnabled = false
             isHorizontalScrollBarEnabled = false
             settings.javaScriptEnabled = true
@@ -185,5 +197,5 @@ private fun WebTrailerSurface(videoId: String, muted: Boolean, play: Boolean, mo
     DisposableEffect(web) { onDispose { web.stopLoading(); web.destroy() } }
     LaunchedEffect(muted) { web.evaluateJavascript("if(window.player&&player.mute){${if (muted) "player.mute()" else "player.unMute()"}}", null) }
     LaunchedEffect(play) { web.evaluateJavascript("if(window.player&&player.playVideo){${if (play) "player.playVideo()" else "player.pauseVideo()"}}", null) }
-    AndroidView(factory = { web }, modifier = modifier)
+    AndroidView(factory = { web }, modifier = modifier, update = { it.visibility = if (visible) View.VISIBLE else View.INVISIBLE })
 }

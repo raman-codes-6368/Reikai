@@ -82,7 +82,7 @@ internal fun rememberPlayerAbout(ctx: PlayCtx?, data: AppData): PlayerAbout {
     return about
 }
 
-private fun metaLine(ctx: PlayCtx, about: PlayerAbout): String = listOfNotNull(
+internal fun metaLine(ctx: PlayCtx, about: PlayerAbout): String = listOfNotNull(
     ctx.title.year.takeIf { it.isNotBlank() },
     (if (com.raman.coverflix.data.Imdb.applies(ctx.title)) com.raman.coverflix.data.Imdb.cached(ctx.title)?.let { "IMDb %.1f".format(it) }
         else ctx.title.rating.takeIf { it > 0 }?.let { "★ %.1f".format(it) }),

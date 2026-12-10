@@ -26,8 +26,12 @@ data class Title(
     /** MyAnimeList id when known (anime only), used to sync with MAL. */
     val malId: String = "",
     /** Episode count when known (anime only). 0 = unknown / still airing. */
-    val episodes: Int = 0
+    val episodes: Int = 0,
+    /** Original language of the content (ISO code such as "ja", "ko", "en") when known. Anime without one counts as Japanese. */
+    val origLang: String = ""
 ) {
+    /** Language the content was made in: what the audio picker marks "(Original)". */
+    val originalLang: String get() = origLang.ifBlank { if (kind == Kind.ANIME) "ja" else "" }
     val isUpcoming: Boolean get() = status == "Upcoming" || (released.length >= 10 && released.take(10) > LocalDate.now().toString())
     val isNew: Boolean
         get() = released.length >= 10 && !isUpcoming &&
@@ -40,7 +44,7 @@ data class Title(
         .put("poster", poster ?: JSONObject.NULL).put("backdrop", backdrop ?: JSONObject.NULL)
         .put("year", year).put("rating", rating).put("extra", extra)
         .put("src", src).put("type", type).put("status", status).put("released", released)
-        .put("malId", malId).put("episodes", episodes)
+        .put("malId", malId).put("episodes", episodes).put("origLang", origLang)
 
     companion object {
         fun fromJson(o: JSONObject) = Title(
@@ -58,7 +62,8 @@ data class Title(
             status = o.optString("status"),
             released = o.optString("released"),
             malId = o.optString("malId"),
-            episodes = o.optInt("episodes")
+            episodes = o.optInt("episodes"),
+            origLang = o.optString("origLang")
         )
     }
 }

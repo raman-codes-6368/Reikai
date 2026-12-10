@@ -77,6 +77,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.raman.coverflix.data.AppData
+import kotlinx.coroutines.flow.first
 import com.raman.coverflix.data.Addons
 import com.raman.coverflix.data.Episode
 import com.raman.coverflix.data.Stream
@@ -102,7 +103,7 @@ private data class Cta(val label: String, val icon: ImageVector, val onClick: ()
 @Composable
 fun DetailScreen(
     t: Title, data: AppData, onBack: () -> Unit, onOpen: (Title) -> Unit,
-    onPlay: (String, String, PlayCtx?) -> Unit, onSources: () -> Unit = {}
+    onPlay: (String, String, PlayCtx?) -> Unit, onSources: () -> Unit = {}, autoResume: Boolean = false
 ) {
     val cs = MaterialTheme.colorScheme
     val ctx = LocalContext.current
@@ -200,7 +201,7 @@ fun DetailScreen(
     // Overscroll at the top stretches + enlarges the hero; the buttons on top stay put.
     val scroll = rememberScrollState()
     val stretch = rememberHeroStretchState(maxStretch = 180.dp) { scroll.value == 0 }
-    val heroH = (LocalConfiguration.current.screenHeightDp * 0.58f).dp.coerceIn(400.dp, 560.dp)
+    val heroH = (LocalConfiguration.current.screenHeightDp * 0.68f).dp.coerceIn(460.dp, 660.dp)
     val heroPx = with(LocalDensity.current) { heroH.toPx() }
     val barProgress by remember(heroPx) {
         derivedStateOf { ((scroll.value - heroPx * 0.55f) / (heroPx * 0.25f)).coerceIn(0f, 1f) }
@@ -257,11 +258,38 @@ fun DetailScreen(
         }
     }
 
+    // Nothing played here yet, but the AniList / MAL list says how far the viewer got: carry on at the next episode of this
+    // season instead of starting it again from episode 1.
+    val trackerNext: Pair<AnimeEntry, AnimeEp>? = if (progress == null && useSeasons && entry != null && entry.progress > 0 &&
+        (entry.total == 0 || entry.progress < entry.total)
+    ) {
+        animeSeasons.selected?.let { sel ->
+            val aired = animeSeasons.episodesOf(sel.id).filter { !it.unaired }
+            val ep = aired.firstOrNull { it.number == entry.progress + 1 } ?: aired.lastOrNull()
+            if (ep != null) sel to ep else null
+        }
+    } else null
+
     val cta = if (progress != null) Cta("Resume", Ti.Play) {
         if (t.kind == Kind.FREE) onPlay(progress.url, progress.label, PlayCtx(t, progress.videoId, progress.label))
         else if (if (isAnime) !canAnimeStream else !canStream) noSources = true
         else streamReq = StreamReq(streamType, progress.videoId, progress.label, progress.episode, progress.title.takeIf { useSeasons })
+    } else if (trackerNext != null) Cta("Continue · EP ${trackerNext.second.number}", Ti.Play) {
+        playSeasonEpisode(trackerNext.first, trackerNext.second)
     } else Cta(if (resolving) "Loading…" else if (t.kind == Kind.FREE) "Watch free" else "Play", Ti.Play) { play() }
+
+    // Opened from a "Continue watching" card: start playing by itself once the episode to resume is known.
+    val resumeReadyNow = progress != null || t.kind == Kind.FREE || trackerNext != null ||
+        (!useSeasons && (episodes.isNotEmpty() || (!isSeries && !isAnime && imdb != null))) ||
+        (useSeasons && animeSeasons.phase != AnimeSeasonsState.Phase.LOADING)
+    val resumeReady by androidx.compose.runtime.rememberUpdatedState(resumeReadyNow)
+    val latestCta by androidx.compose.runtime.rememberUpdatedState(cta)
+    LaunchedEffect(autoResume) {
+        if (!autoResume) return@LaunchedEffect
+        kotlinx.coroutines.withTimeoutOrNull(12_000) { androidx.compose.runtime.snapshotFlow { resumeReady }.first { it } }
+        delay(250) // let the late-arriving tracker / progress data settle so the right episode is picked
+        latestCta.onClick()
+    }
 
     Box(Modifier.fillMaxSize().background(cs.background)) {
         Column(Modifier.fillMaxSize().blurSource(LocalHaze.current).nestedScroll(stretch.nestedScrollConnection).verticalScroll(scroll)) {
@@ -282,18 +310,29 @@ fun DetailScreen(
                         }
                 )
                 if (trailerId != null && trailerReady) {
-                    val trailerAlpha by animateFloatAsState(
-                        if (trailerPlaying && barProgress < 0.6f) 1f else 0f, tween(700), label = "trailerAlpha"
-                    )
+                    // Leaving the page (back, or the player opening on top) hides the video in the same frame and lets the
+                    // still backdrop do the exit animation. A live TextureView / WebView doesn't follow the screen's
+                    // slide + fade (it lags, flashes black or stays opaque), which is what made "back" look broken.
+                    val trailerAlpha = remember(trailerId) { androidx.compose.animation.core.Animatable(0f) }
+                    val showTrailer = trailerPlaying && barProgress < 0.6f && routeActive
+                    LaunchedEffect(showTrailer, routeActive) {
+                        when {
+                            showTrailer -> trailerAlpha.animateTo(1f, tween(700))
+                            !routeActive -> trailerAlpha.snapTo(0f)
+                            else -> trailerAlpha.animateTo(0f, tween(700))
+                        }
+                    }
+                    val trailerVisible by remember(trailerAlpha) { derivedStateOf { trailerAlpha.value > 0.001f } }
                     Box(
                         Modifier.align(Alignment.TopCenter).fillMaxWidth().height(heroH)
                             .heroStretchZoom { stretch.stretchPx }
-                            .graphicsLayer { translationY = scroll.value * 0.5f; alpha = trailerAlpha; clip = true },
+                            .graphicsLayer { translationY = scroll.value * 0.5f; alpha = trailerAlpha.value; clip = true },
                         contentAlignment = Alignment.Center
                     ) {
                         TrailerSurface(
                             trailerId, trailerMuted, play = barProgress < 0.6f && routeActive,
                             modifier = Modifier.requiredWidth(heroH * 16f / 9f).requiredHeight(heroH),
+                            visible = routeActive && trailerVisible,
                             onEnded = { trailerPlaying = false }
                         ) { trailerPlaying = true }
                     }
@@ -303,11 +342,11 @@ fun DetailScreen(
                         .background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.5f), 1f to Color.Transparent))
                 )
                 Box(
-                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.75f)
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(0.6f)
                         .background(
                             Brush.verticalGradient(
                                 0f to Color.Transparent,
-                                0.3f to cs.background.copy(alpha = 0.18f),
+                                0.3f to cs.background.copy(alpha = 0.16f),
                                 0.55f to cs.background.copy(alpha = 0.6f),
                                 0.8f to cs.background.copy(alpha = 0.92f),
                                 1f to cs.background
@@ -315,7 +354,7 @@ fun DetailScreen(
                         )
                 )
                 Row(
-                    Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 18.dp),
+                    Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 10.dp),
                     verticalAlignment = Alignment.Bottom
                 ) {
                     Column(Modifier.weight(1f)) {
@@ -511,7 +550,7 @@ fun DetailScreen(
                             Row(
                                 Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(cs.surfaceContainer.copy(alpha = 0.6f))
                                     .border(0.75.dp, CardBorderColor.copy(alpha = 0.08f), RoundedCornerShape(20.dp))
-                                    .bounceClick {
+                                    .bounceClick(Haptic.CLICK) {
                                         if (if (isAnime) !canAnimeStream else !canStream) noSources = true
                                         else if (e.videoId.isBlank()) Toast.makeText(ctx, "No IMDb id for this series", Toast.LENGTH_SHORT).show()
                                         else streamReq = StreamReq(streamType, e.videoId, "${t.name} · S${e.season}E${e.number}", listEpisode(e))
@@ -550,7 +589,7 @@ fun DetailScreen(
                     }) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
                             items(vids, key = { it.ytId }) { v ->
-                                Column(Modifier.width(236.dp).slideInOnAppear().bounceClick { open(v.url) }) {
+                                Column(Modifier.width(236.dp).slideInOnAppear().bounceClick(Haptic.CLICK) { open(v.url) }) {
                                     Box(
                                         Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(20.dp)).background(cs.surfaceContainerHigh),
                                         Alignment.Center
@@ -676,7 +715,7 @@ fun DetailScreen(
                         }
                     }
                 }
-                Box(Modifier.height(48.dp))
+                Box(Modifier.height(48.dp + LocalMiniInset.current))
             }
         }
 
@@ -698,7 +737,7 @@ fun DetailScreen(
                         req.title ?: t, req.id, req.label, st.headers, req.episode, (st.subtitles + extraSubs).distinctBy { it.url }, st.fileIdx,
                         streamType = req.type, source = st.addon,
                         // The next-best streams from this search: playback moves on to them if this one dies or stalls.
-                        alternates = data.alternatesFor(req.type, req.id, req.episode, st, lang, (req.title ?: t).name),
+                        alternates = data.alternatesFor(req.type, req.id, req.episode, st, lang, (req.title ?: t).name, t.kind == Kind.ANIME),
                         language = lang.code
                     )
                 )

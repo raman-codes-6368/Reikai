@@ -153,14 +153,14 @@ internal fun EpisodeBrowser(
     val cs = MaterialTheme.colorScheme
     Box(
         Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f))
-            .clickable(remember { MutableInteractionSource() }, null) { onClose() },
+            .scrimClickable { onClose() },
         contentAlignment = if (sidePanel) Alignment.CenterEnd else Alignment.Center
     ) {
         val shape = if (sidePanel) RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp) else RoundedCornerShape(24.dp)
         Column(
             (if (sidePanel) Modifier.width(380.dp).fillMaxHeight() else Modifier.padding(24.dp).widthIn(max = 640.dp).fillMaxWidth().fillMaxHeight())
                 .clip(shape).background(PlSurface)
-                .clickable(remember { MutableInteractionSource() }, null) { }
+                .scrimClickable { }
         ) {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Episodes", Modifier.weight(1f), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
@@ -185,10 +185,11 @@ internal fun EpisodeBrowser(
                 ) {
                     items(episodes.shown) { e ->
                         val now = e.request.id == currentId
+                        val tapView = androidx.compose.ui.platform.LocalView.current
                         Row(
                             Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
                                 .background(if (now) cs.primary.copy(alpha = 0.18f) else PlTile)
-                                .clickable { if (now) onClose() else onPlay(e) }.padding(10.dp),
+                                .clickable { FlixHaptics.perform(tapView, if (now) Haptic.TICK else Haptic.CLICK); if (now) onClose() else onPlay(e) }.padding(10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             if (e.still != null) AsyncImage(

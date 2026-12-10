@@ -26,7 +26,7 @@ enum class StreamLang(val label: String, val code: String, pattern: String) {
     private val rx = Regex("(?<![\\p{L}])(?:$pattern)(?![\\p{L}])", RegexOption.IGNORE_CASE)
 
     /** True when the stream says it has this audio. Subtitle mentions and the show's own name don't count. */
-    fun matches(s: Stream, titleName: String?): Boolean {
+    fun matches(s: Stream, titleName: String?, anime: Boolean = false): Boolean {
         if (this == ANY) return true
         var t = "${s.name}\n${s.title}"
         if (!titleName.isNullOrBlank()) {
@@ -36,6 +36,14 @@ enum class StreamLang(val label: String, val code: String, pattern: String) {
         // Most anime releases without a dub tag are Japanese audio with subtitles.
         if (this == DUBBED) return dubRx.containsMatchIn(t)
         if (this == SUBBED) return !dubRx.containsMatchIn(t) || subRx.containsMatchIn(t)
+        if (anime) {
+            // Anime audio choices are languages now: Japanese is the original track, an untagged release is Japanese with subs,
+            // and a plain "dub" tag means the English dub.
+            val tagged = rx.containsMatchIn(t.replace(subsRx, " "))
+            if (this == JAPANESE) return tagged || !dubRx.containsMatchIn(t) || subRx.containsMatchIn(t)
+            if (this == ENGLISH) return tagged || dubRx.containsMatchIn(t)
+            return tagged
+        }
         t = t.replace(subsRx, " ")
         return rx.containsMatchIn(t)
     }

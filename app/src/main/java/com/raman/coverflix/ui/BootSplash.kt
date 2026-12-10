@@ -100,7 +100,7 @@ fun ReikaiBootSplash(onFinished: () -> Unit) {
 
     BoxWithConstraints(
         Modifier.fillMaxSize().background(Color.Black)
-            .clickable(remember { MutableInteractionSource() }, null) { } // swallow touches so the app underneath can't be tapped
+            .scrimClickable { } // swallow touches so the app underneath can't be tapped
             .graphicsLayer {
                 val e = exit.value
                 val s = 1f + 0.08f * e

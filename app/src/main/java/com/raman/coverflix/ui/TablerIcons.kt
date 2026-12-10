@@ -122,6 +122,8 @@ object Ti {
     val ArrowLeft by lazy { tabler("arrow-left", "M5 12l14 0", "M5 12l6 6", "M5 12l6 -6") }
     val ChevronRight by lazy { tabler("chevron-right", "M9 6l6 6l-6 6") }
     val ChevronDown by lazy { tabler("chevron-down", "M6 9l6 6l6 -6") }
+    val Maximize by lazy { tabler("maximize", "M4 8v-2a2 2 0 0 1 2 -2h2", "M4 16v2a2 2 0 0 0 2 2h2", "M16 4h2a2 2 0 0 1 2 2v2", "M16 20h2a2 2 0 0 0 2 -2v-2") }
+    val Minimize by lazy { tabler("minimize", "M15 19v-2a2 2 0 0 1 2 -2h2", "M15 5v2a2 2 0 0 0 2 2h2", "M5 15h2a2 2 0 0 1 2 2v2", "M5 9h2a2 2 0 0 0 2 -2v-2") }
     val DotsHorizontal by lazy { tabler("dots", "M5 12m-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0", "M12 12m-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0", "M19 12m-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0") }
     val VolumeOn by lazy { tabler("volume", "M15 8a5 5 0 0 1 0 8", "M17.7 5a9 9 0 0 1 0 14", "M6 15h-2a1 1 0 0 1 -1 -1v-4a1 1 0 0 1 1 -1h2l3.5 -4.5a.8 .8 0 0 1 1.5 .5v14a.8 .8 0 0 1 -1.5 .5l-3.5 -4.5") }
     val VolumeOff by lazy { tabler("volume-3", "M6 15h-2a1 1 0 0 1 -1 -1v-4a1 1 0 0 1 1 -1h2l3.5 -4.5a.8 .8 0 0 1 1.5 .5v14a.8 .8 0 0 1 -1.5 .5l-3.5 -4.5", "M16 10l4 4m0 -4l-4 4") }
@@ -129,6 +131,27 @@ object Ti {
     val Plus by lazy { tabler("plus", "M12 5l0 14", "M5 12l14 0") }
     val ExternalLink by lazy { tabler("external-link", "M12 6h-6a2 2 0 0 0 -2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-6", "M11 13l9 -9", "M15 4h5v5") }
     val Check by lazy { tabler("check", "M5 12l5 5l10 -10") }
+    val PictureInPicture by lazy {
+        tabler(
+            "picture-in-picture", "M11 19h-6a2 2 0 0 1 -2 -2v-10a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v4",
+            "M14 14m0 1a1 1 0 0 1 1 -1h5a1 1 0 0 1 1 1v3a1 1 0 0 1 -1 1h-5a1 1 0 0 1 -1 -1z"
+        )
+    }
+    val CalendarEvent by lazy {
+        tabler(
+            "calendar-event", "M4 5m0 2a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z",
+            "M16 3l0 4", "M8 3l0 4", "M4 11l16 0", "M8 15h2v2h-2z"
+        )
+    }
+    val World by lazy {
+        tabler(
+            "world", "M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0", "M3.6 9h16.8", "M3.6 15h16.8",
+            "M11.5 3a17 17 0 0 0 0 18", "M12.5 3a17 17 0 0 1 0 18"
+        )
+    }
+    val Language by lazy {
+        tabler("language", "M4 5h7", "M9 3v2c0 4.418 -2.239 8 -5 8", "M5 9c-.003 2.144 2.952 3.908 6.7 4", "M12 20l4 -9l4 9", "M19.1 18h-6.2")
+    }
     val X by lazy { tabler("x", "M18 6l-12 12", "M6 6l12 12") }
     val Search by lazy { tabler("search", "M10 10m-7 0a7 7 0 1 0 14 0a7 7 0 1 0 -14 0", "M21 21l-6 -6") }
     val Refresh by lazy {
@@ -148,6 +171,9 @@ object Ti {
     }
     val DeviceTv by lazy {
         tabler("device-tv", "M3 7m0 2a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v9a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2z", "M16 3l-4 4l-4 -4")
+    }
+    val DeviceMobile by lazy {
+        tabler("device-mobile", "M6 5a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2v-14z", "M11 4h2", "M12 17v.01")
     }
     val Sparkles by lazy {
         tabler(
@@ -207,6 +233,9 @@ object Ti {
         )
     }
     val Bolt by lazy { tabler("bolt", "M13 3l0 7l6 0l-8 11l0 -7l-6 0l8 -11") }
+    val Bell by lazy {
+        tabler("bell", "M10 5a2 2 0 1 1 4 0a7 7 0 0 1 4 6v3a4 4 0 0 0 2 3h-16a4 4 0 0 0 2 -3v-3a7 7 0 0 1 4 -6", "M9 17v1a3 3 0 0 0 6 0v-1")
+    }
     val Stack by lazy { tabler("stack-2", "M12 4l-8 4l8 4l8 -4l-8 -4", "M4 12l8 4l8 -4", "M4 16l8 4l8 -4") }
     val History by lazy { tabler("history", "M12 8l0 4l2 2", "M3.05 11a9 9 0 1 1 .5 4m-.5 5v-5h5") }
     val LayoutGrid by lazy {

@@ -23,6 +23,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -90,23 +92,41 @@ fun Modifier.slideInOnAppear(): Modifier = composed {
 }
 
 /** Press = springy squash. Used for every tappable thing so the whole app feels bouncy. */
-fun Modifier.bounceClick(onClick: () -> Unit): Modifier = composed {
+fun Modifier.bounceClick(onClick: () -> Unit): Modifier = bounceClick(Haptic.TICK, onClick)
+
+/**
+ * [bounceClick] with a chosen press haptic: [Haptic.CLICK] for play / primary actions, [Haptic.TICK] for everything
+ * else, null for none (when the caller plays its own).
+ */
+fun Modifier.bounceClick(press: Haptic?, onClick: () -> Unit): Modifier = composed {
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
-    val s by animateFloatAsState(if (pressed) 0.9f else 1f, flixSpring(0.45f, 600f), label = "press")
+    // TV: the focused item lifts a little (with the FocusRing drawn by the indication).
+    val focused by src.collectIsFocusedAsState()
+    val s by animateFloatAsState(if (pressed) 0.9f else if (focused && FlixLayout.isTv) 1.06f else 1f, flixSpring(0.45f, 600f), label = "press")
+    // Felt the moment the finger lands: the press is physical before the click even registers.
+    PressHaptic(src, press)
     this
+        .zIndex(if (focused) 1f else 0f)
         .graphicsLayer { scaleX = s; scaleY = s }
-        .clickable(interactionSource = src, indication = null, onClick = onClick)
+        .clickable(interactionSource = src, indication = FocusRing, onClick = onClick)
 }
 
 /** Same springy press, plus an optional long-press (used for quick "add to watchlist"). */
 fun Modifier.bounceClick(onClick: () -> Unit, onLongClick: (() -> Unit)?): Modifier = composed {
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
-    val s by animateFloatAsState(if (pressed) 0.92f else 1f, flixSpring(0.45f, 600f), label = "press")
+    val focused by src.collectIsFocusedAsState()
+    val s by animateFloatAsState(if (pressed) 0.92f else if (focused && FlixLayout.isTv) 1.06f else 1f, flixSpring(0.45f, 600f), label = "press")
+    val view = androidx.compose.ui.platform.LocalView.current
+    PressHaptic(src, Haptic.TICK)
     this
+        .zIndex(if (focused) 1f else 0f)
         .graphicsLayer { scaleX = s; scaleY = s }
-        .combinedClickable(interactionSource = src, indication = null, onClick = onClick, onLongClick = onLongClick)
+        .combinedClickable(
+            interactionSource = src, indication = FocusRing, onClick = onClick,
+            onLongClick = onLongClick?.let { lc -> { FlixHaptics.perform(view, Haptic.HEAVY); lc() } }
+        )
 }
 
 /** Small rounded label: year, runtime, status, rating. */
@@ -179,6 +199,36 @@ fun ImdbBadge(rating: Double, modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * Small rating chip for the corner of a card: IMDb logo + score for movies and series (fetched on demand, cached),
+ * a star + score for anime. Nothing at all until there is a number, so cards never show an empty chip.
+ */
+@Composable
+fun CardRatingChip(t: Title, modifier: Modifier = Modifier) {
+    if (!FlixUiPrefs.showRatingBadge) return
+    val r = rememberShownRating(t) ?: return
+    val shape = RoundedCornerShape(50)
+    Row(
+        modifier.clip(shape).background(Color.Black.copy(alpha = 0.62f)).border(0.5.dp, Color.White.copy(alpha = 0.12f), shape)
+            .padding(start = if (r.imdb) 4.dp else 6.dp, end = 6.dp, top = 3.dp, bottom = 3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (r.imdb) {
+            androidx.compose.foundation.Image(
+                androidx.compose.ui.res.painterResource(com.raman.coverflix.R.drawable.rating_imdb), "IMDb",
+                Modifier.size(width = 22.dp, height = 11.dp)
+            )
+        } else {
+            Icon(Ti.Star, null, Modifier.size(11.dp), tint = Color(0xFFF5C518))
+        }
+        Text(
+            "%.1f".format(r.value), Modifier.padding(start = 4.dp),
+            color = if (r.imdb) Color(0xFFF5C518) else Color.White,
+            style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.sp), fontWeight = FontWeight.Bold
+        )
+    }
+}
+
 /** Portrait card: 2:3 poster, subtle NEW tag, small rating chip, up to two title lines, muted year • type. */
 @Composable
 fun PosterCard(
@@ -217,6 +267,7 @@ fun PosterCard(
                 else -> null
             }
             if (tag != null) SubtleTag(tag, Modifier.align(Alignment.TopStart).padding(FlixDims.small))
+            CardRatingChip(t, Modifier.align(Alignment.TopEnd).padding(6.dp))
             if (saved) {
                 Icon(
                     Ti.BookmarkFilled, "Saved",
@@ -266,6 +317,7 @@ fun LandscapeCard(
             else -> null
         }
         if (tag != null) SubtleTag(tag, Modifier.align(Alignment.TopStart).padding(10.dp))
+        if (progress == null) CardRatingChip(t, Modifier.align(Alignment.TopEnd).padding(8.dp))
         if (progress != null) {
             Box(
                 Modifier.align(Alignment.Center).size(40.dp).clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.55f)),
@@ -423,6 +475,7 @@ fun BouncyButton(
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) 0.92f else 1f, flixSpring(0.42f, 600f), label = "btnScale")
+    PressHaptic(src, if (filled) Haptic.CLICK else Haptic.TICK)
     val corner by animateFloatAsState(if (pressed) 14f else FlixDims.buttonRadius.value, flixSpring(0.5f, 500f), label = "btnCorner")
     val content = if (filled) cs.onPrimary else cs.onSurface
     Row(
@@ -430,7 +483,7 @@ fun BouncyButton(
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(RoundedCornerShape(corner.dp))
             .background(if (filled) cs.primary else cs.surfaceContainerHighest)
-            .clickable(interactionSource = src, indication = null, onClick = onClick)
+            .clickable(interactionSource = src, indication = FocusRing, onClick = onClick)
             .padding(horizontal = 22.dp, vertical = vPad),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
@@ -449,6 +502,7 @@ fun FlixChip(text: String, selected: Boolean, onClick: () -> Unit, modifier: Mod
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) 0.94f else 1f, flixSpring(0.5f, 600f), label = "chipScale")
+    PressHaptic(src, Haptic.TICK)
     val bg by animateColorAsState(if (selected) cs.primary else cs.surfaceContainerHigh.copy(alpha = 0.55f), FlixMotion.tweenFor(200), label = "chipBg")
     val fg by animateColorAsState(if (selected) cs.onPrimary else cs.onSurfaceVariant, FlixMotion.tweenFor(200), label = "chipFg")
     val rim by animateColorAsState(if (selected) Color.Transparent else Color.White.copy(alpha = 0.08f), FlixMotion.tweenFor(200), label = "chipRim")
@@ -460,7 +514,7 @@ fun FlixChip(text: String, selected: Boolean, onClick: () -> Unit, modifier: Mod
             .clip(shape)
             .background(bg)
             .border(0.75.dp, rim, shape)
-            .clickable(interactionSource = src, indication = null, onClick = onClick)
+            .clickable(interactionSource = src, indication = FocusRing, onClick = onClick)
             .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -529,6 +583,7 @@ fun FlixIconButton(
     val src = remember { MutableInteractionSource() }
     val pressed by src.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) 0.9f else 1f, flixSpring(0.42f, 600f), label = "ibScale")
+    PressHaptic(src, if (filled) Haptic.CLICK else Haptic.TICK)
     val corner by animateFloatAsState(if (pressed) 22f else 50f, flixSpring(0.5f, 500f), label = "ibCorner")
     val (bg, fg) = when {
         filled -> cs.primary to cs.onPrimary
@@ -540,7 +595,7 @@ fun FlixIconButton(
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(RoundedCornerShape(corner.toInt().coerceIn(0, 50)))
             .background(bg)
-            .clickable(interactionSource = src, indication = null, onClick = onClick),
+            .clickable(interactionSource = src, indication = FocusRing, onClick = onClick),
         Alignment.Center
     ) { Icon(icon, description, Modifier.size(24.dp), tint = fg) }
 }

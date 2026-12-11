@@ -312,4 +312,32 @@ class Prefs(ctx: Context) {
         list.forEach { a.put(JSONObject().put("url", it.url).put("name", it.name).put("description", it.description).put("lists", JSONArray(it.pluginLists))) }
         sp.edit().putString("cs_repos", a.toString()).apply()
     }
+
+    fun readNuvioRepos(): List<com.raman.coverflix.nuvio.NuvioRepo> = runCatching {
+        val a = JSONArray(sp.getString("nuvio_repos", "[]"))
+        (0 until a.length()).map {
+            val o = a.getJSONObject(it)
+            com.raman.coverflix.nuvio.NuvioRepo(o.getString("url"), o.optString("name"), o.optString("description"))
+        }
+    }.getOrDefault(emptyList())
+
+    fun writeNuvioRepos(list: List<com.raman.coverflix.nuvio.NuvioRepo>) {
+        val a = JSONArray()
+        list.forEach { a.put(JSONObject().put("url", it.url).put("name", it.name).put("description", it.description)) }
+        sp.edit().putString("nuvio_repos", a.toString()).apply()
+    }
+
+    fun readAniRepos(): List<com.raman.coverflix.ani.AniRepo> = runCatching {
+        val a = JSONArray(sp.getString("ani_repos", "[]"))
+        (0 until a.length()).map {
+            val o = a.getJSONObject(it)
+            com.raman.coverflix.ani.AniRepo(o.getString("url"), o.optString("name"), o.getString("base"), o.optString("description"))
+        }
+    }.getOrDefault(emptyList())
+
+    fun writeAniRepos(list: List<com.raman.coverflix.ani.AniRepo>) {
+        val a = JSONArray()
+        list.forEach { a.put(JSONObject().put("url", it.url).put("name", it.name).put("base", it.base).put("description", it.description)) }
+        sp.edit().putString("ani_repos", a.toString()).apply()
+    }
 }

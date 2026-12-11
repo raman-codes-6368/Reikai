@@ -86,25 +86,6 @@ private fun PinPad(error: String?, onComplete: (String) -> Unit, enabled: Boolea
     }
 }
 
-@Composable
-private fun LockCard(title: String, subtitle: String, content: @Composable () -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    Column(
-        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 26.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Box(Modifier.size(52.dp).clip(CircleShape).background(cs.primary.copy(alpha = 0.14f)), Alignment.Center) {
-            Icon(Ti.Lock, null, Modifier.size(26.dp), tint = cs.primary)
-        }
-        Text(title, Modifier.padding(top = 14.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black, textAlign = TextAlign.Center)
-        Text(
-            subtitle, Modifier.padding(top = 4.dp, bottom = 18.dp), color = cs.onSurfaceVariant,
-            style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center
-        )
-        content()
-    }
-}
-
 /** Ask for the PIN of a locked profile. [check] verifies it; [onSuccess] runs once it is right. */
 @Composable
 fun PinEntryDialog(
@@ -117,8 +98,8 @@ fun PinEntryDialog(
         while (PinGuard.remainingMs() > 0) { wait = PinGuard.remainingMs(); delay(500) }
         if (wait > 0) { wait = 0; error = null; tries++ }
     }
-    FlixDialog(onDismiss) {
-        LockCard(title, subtitle) {
+    FlixDialog(onDismiss, title = title, subtitle = subtitle, actions = { DialogButton("Cancel", onDismiss) }) {
+        Box(Modifier.fillMaxWidth().padding(top = 6.dp), Alignment.Center) {
             PinPad(
                 error = if (wait > 0) "Too many tries. Wait ${(wait + 999) / 1000}s" else error,
                 enabled = wait == 0L, resetKey = tries,
@@ -137,11 +118,12 @@ fun PinSetDialog(title: String = "Set a PIN", onDismiss: () -> Unit, onSet: (Str
     var first by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var tries by remember { mutableStateOf(0) }
-    FlixDialog(onDismiss) {
-        LockCard(
-            title,
-            if (first == null) "Choose a $PIN_LEN-digit PIN for this profile" else "Enter it once more to confirm"
-        ) {
+    FlixDialog(
+        onDismiss, title = title,
+        subtitle = if (first == null) "Choose a $PIN_LEN-digit PIN for this profile." else "Enter the same PIN again to confirm.",
+        actions = { DialogButton("Cancel", onDismiss) }
+    ) {
+        Box(Modifier.fillMaxWidth().padding(top = 6.dp), Alignment.Center) {
             PinPad(error = error, resetKey = tries, onComplete = { pin ->
                 val f = first
                 when {

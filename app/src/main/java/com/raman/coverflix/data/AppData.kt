@@ -26,12 +26,28 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.IOException
 import com.raman.coverflix.cs.CsHost
+import com.raman.coverflix.ani.AniExt
+import com.raman.coverflix.ani.AniHost
+import com.raman.coverflix.ani.AniInstalled
+import com.raman.coverflix.ani.AniRepo
+import com.raman.coverflix.ani.AniResolver
+import com.raman.coverflix.nuvio.NuvioHost
+import com.raman.coverflix.nuvio.NuvioInstalled
+import com.raman.coverflix.nuvio.NuvioRepo
+import com.raman.coverflix.nuvio.NuvioResolver
+import com.raman.coverflix.nuvio.NuvioScraper
 import com.raman.coverflix.cs.CsInstalled
 import com.raman.coverflix.cs.CsQuery
 import com.raman.coverflix.cs.CsResolver
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.transformWhile
 import kotlinx.coroutines.isActive
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
@@ -49,6 +65,12 @@ private const val AUTO_GRACE_MS = 4_000L
 private const val AUTO_HARD_MS = 16_000L
 /** Auto-resolve: never probe more than this many links. */
 private const val AUTO_MAX_PROBES = 12
+/** A shared stream search (CloudStream included) is stopped after this long, keeping whatever it found. */
+private const val SEARCH_HARD_MS = 45_000L
+/** The details page waits this long before searching, so flicking through titles doesn't fire a search for each. */
+private const val DETAIL_PREFETCH_DELAY_MS = 700L
+/** Next episode on the same source: give that source this long to answer before falling back to the normal picker. */
+private const val SAME_SOURCE_WAIT_MS = 12_000L
 /** An episode counts as watched at this fraction of its length… */
 private const val EPISODE_DONE_FRACTION = 0.80f
 /** …provided at least this fraction of it was actually played (so seeking to the end doesn't count). */
@@ -111,11 +133,13 @@ class AppData(private val prefs: Prefs) {
     val playlists = mutableStateListOf<Playlist>().also { it.addAll(prefs.readPlaylists()) }
     val addons = mutableStateListOf<Addon>().also { it.addAll(prefs.readAddons()) }
     val csRepos = mutableStateListOf<CsRepo>().also { it.addAll(prefs.readCsRepos()) }
+    val nuvioRepos = mutableStateListOf<NuvioRepo>().also { it.addAll(prefs.readNuvioRepos()) }
+    val aniRepos = mutableStateListOf<AniRepo>().also { it.addAll(prefs.readAniRepos()) }
     val progress = mutableStateListOf<Progress>().also { it.addAll(prefs.readProgress()) }
     val history = mutableStateListOf<String>().also { it.addAll(prefs.readHistory()) }
 
     /** Feed refreshes run here (not in a screen's scope), so leaving a tab can never strand a spinner or abort a refresh. */
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate + CrashGuard.handler)
     private var homeJob: Job? = null
     private var animeJob: Job? = null
 
@@ -380,8 +404,80 @@ class AppData(private val prefs: Prefs) {
         return csInstalled.firstOrNull { it.internalName == name && it.repoTag == tag }?.version
     }
 
-    /** True when something installed can return streams: a Stremio addon or a CloudStream plugin. */
-    val canStream: Boolean get() = hasStreamAddons || csInstalled.isNotEmpty()
+    // ───── Nuvio plugin repositories (JavaScript scrapers) ─────
+    val nuvioHost: NuvioHost by lazy { NuvioHost.get(prefs.appCtx) }
+    val nuvioInstalled = mutableStateListOf<NuvioInstalled>().also { it.addAll(NuvioHost.listInstalled(prefs.appCtx)) }
+
+    private fun refreshNuvio() {
+        nuvioInstalled.clear()
+        nuvioInstalled.addAll(NuvioHost.listInstalled(prefs.appCtx))
+    }
+
+    fun addNuvioRepo(r: NuvioRepo) {
+        nuvioRepos.removeAll { it.url == r.url }
+        nuvioRepos.add(r)
+        prefs.writeNuvioRepos(nuvioRepos.toList())
+    }
+
+    fun removeNuvioRepo(r: NuvioRepo) {
+        nuvioRepos.remove(r)
+        prefs.writeNuvioRepos(nuvioRepos.toList())
+        nuvioHost.uninstallRepo(r.url)
+        refreshNuvio()
+    }
+
+    suspend fun installNuvioScraper(repo: NuvioRepo, s: NuvioScraper) {
+        nuvioHost.install(s, repo.url)
+        refreshNuvio()
+    }
+
+    fun uninstallNuvioScraper(repo: NuvioRepo, s: NuvioScraper) {
+        nuvioHost.uninstall(s, repo.url)
+        refreshNuvio()
+    }
+
+    fun nuvioInstalledCount(r: NuvioRepo): Int = nuvioInstalled.count { it.repoTag == nuvioHost.tag(r.url) }
+
+    fun nuvioInstalledVersion(repo: NuvioRepo, s: NuvioScraper): String? =
+        nuvioInstalled.firstOrNull { it.id == NuvioHost.safe(s.id) && it.repoTag == nuvioHost.tag(repo.url) }?.version
+
+    // ───── Aniyomi extension repositories (.apk) ─────
+    val aniHost: AniHost by lazy { AniHost.get(prefs.appCtx) }
+    val aniInstalled = mutableStateListOf<AniInstalled>().also { it.addAll(AniHost.listInstalled(prefs.appCtx)) }
+
+    private fun refreshAni() {
+        aniInstalled.clear()
+        aniInstalled.addAll(AniHost.listInstalled(prefs.appCtx))
+    }
+
+    fun addAniRepo(r: AniRepo) {
+        aniRepos.removeAll { it.url == r.url }
+        aniRepos.add(r)
+        prefs.writeAniRepos(aniRepos.toList())
+    }
+
+    fun removeAniRepo(r: AniRepo) {
+        aniRepos.remove(r)
+        prefs.writeAniRepos(aniRepos.toList())
+        aniHost.uninstallRepo(r.url)
+        refreshAni()
+    }
+
+    /** Installs [e] from [repo]; returns how many sources it added. */
+    suspend fun installAniExt(repo: AniRepo, e: AniExt): Int = aniHost.install(e, repo.base, repo.url).also { refreshAni() }
+
+    fun uninstallAniExt(repo: AniRepo, e: AniExt) {
+        aniHost.uninstall(e, repo.url)
+        refreshAni()
+    }
+
+    fun aniInstalledCount(r: AniRepo): Int = aniInstalled.count { it.repoTag == aniHost.tag(r.url) }
+
+    fun aniInstalledCode(repo: AniRepo, e: AniExt): Int? =
+        aniInstalled.firstOrNull { it.pkg == e.pkg && it.repoTag == aniHost.tag(repo.url) }?.code
+
+    /** True when something installed can return streams: a Stremio addon, a CloudStream plugin, a Nuvio scraper or an Aniyomi extension. */
+    val canStream: Boolean get() = hasStreamAddons || csInstalled.isNotEmpty() || nuvioInstalled.isNotEmpty() || aniInstalled.isNotEmpty()
 
     /** True when at least one installed addon can return streams. */
     val hasStreamAddons: Boolean get() = addons.any { it.hasStreams }
@@ -439,12 +535,12 @@ class AppData(private val prefs: Prefs) {
 
     fun updateAutoResolve(v: Boolean) { autoResolve = v; prefs.autoResolve = v }
     fun updateAutoFailover(v: Boolean) { autoFailover = v; prefs.autoFailover = v }
-    fun updatePreferredQuality(v: Int) { preferredQuality = v; prefs.preferredQuality = v; streamCache.clear() }
-    fun updateAutoTorrents(v: Boolean) { autoTorrents = v; prefs.autoTorrents = v; streamCache.clear() }
+    fun updatePreferredQuality(v: Int) { preferredQuality = v; prefs.preferredQuality = v; clearStreamCache() }
+    fun updateAutoTorrents(v: Boolean) { autoTorrents = v; prefs.autoTorrents = v; clearStreamCache() }
 
     val rankOpts: RankOpts get() = RankOpts(preferredQuality, autoTorrents)
 
-    init { SourceHealth.init(prefs.appCtx) }
+    init { SourceHealth.init(prefs.appCtx); OpenSubtitles.init(prefs.appCtx) }
 
     private class StreamCacheEntry(val list: List<Stream>, val at: Long, val complete: Boolean)
 
@@ -452,9 +548,14 @@ class AppData(private val prefs: Prefs) {
      *  source mid-playback is instant; an unfinished one (Auto-resolve stopped early) seeds the next search. */
     private val streamCache = ConcurrentHashMap<String, StreamCacheEntry>()
 
-    private fun streamKey(type: String, id: String, episode: Int) = "$type|$id|$episode|${addons.size}|${csInstalled.size}"
+    private fun streamKey(type: String, id: String, episode: Int) = "$type|$id|$episode|${addons.size}|${csInstalled.size}|${nuvioInstalled.size}|${aniInstalled.size}"
 
-    fun clearStreamCache() = streamCache.clear()
+    fun clearStreamCache() {
+        streamCache.clear()
+        liveSearches.values.forEach { it.job?.cancel() }
+    }
+
+    private fun freshCache(key: String) = streamCache[key]?.takeIf { System.currentTimeMillis() - it.at < STREAM_TTL_MS }
 
     /** One addon's streams, timed and reported to [SourceHealth]. An answer, even an empty one, means the addon is alive. */
     private suspend fun fetchAddon(a: Addon, type: String, id: String): List<Stream> {
@@ -477,59 +578,193 @@ class AppData(private val prefs: Prefs) {
         }
     }
 
+    /** A search in progress: its ranked results so far, and whether it has finished. */
+    private class SearchSnap(val list: List<Stream>, val done: Boolean)
+    private class LiveSearch(val state: MutableStateFlow<SearchSnap>) { var job: Job? = null }
+
     /**
-     * Streams for a title from every Stremio addon that handles [id] AND every installed CloudStream source, as a growing
-     * list: each source's results are added the moment it answers, ranked best-first (see [StreamRank]). Sources that
-     * have been failing are skipped for a while, duplicates (same link, same torrent hash) are merged, and a finished
-     * search is cached for a few minutes.
+     * Searches currently running, one per title/episode. A search is shared: the details page can start it in the
+     * background, and the picker or Auto-resolve opened a moment later attaches to the same one instead of asking every
+     * source again. It runs in its own scope, so closing the picker early doesn't throw away what it was still finding.
      */
-    fun streamsFlow(type: String, id: String, title: Title?, episode: Int): Flow<List<Stream>> = channelFlow {
+    private val liveSearches = ConcurrentHashMap<String, LiveSearch>()
+    private val searchScope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CrashGuard.handler)
+
+    private fun searchFor(type: String, id: String, title: Title?, episode: Int): LiveSearch {
         val key = streamKey(type, id, episode)
-        val opts = rankOpts
-        val cached = streamCache[key]?.takeIf { System.currentTimeMillis() - it.at < STREAM_TTL_MS }
-        if (cached != null && cached.complete) {
-            send(StreamRank.rank(cached.list, opts))
-            return@channelFlow
+        synchronized(liveSearches) {
+            liveSearches[key]?.let { return it }
+            val seed = freshCache(key)?.list.orEmpty()
+            val s = LiveSearch(MutableStateFlow(SearchSnap(seed, false)))
+            liveSearches[key] = s
+            s.job = searchScope.launch(start = CoroutineStart.LAZY) { runSearch(key, s, type, id, title, episode, seed) }
+            s.job?.start()
+            return s
         }
-        val all = ArrayList<Stream>(cached?.list.orEmpty())
+    }
+
+    private suspend fun runSearch(key: String, s: LiveSearch, type: String, id: String, title: Title?, episode: Int, seed: List<Stream>) {
+        val opts = rankOpts
+        val all = ArrayList<Stream>(seed)
         val seen = HashSet<String>().also { set -> all.forEach { set.add(StreamRank.hashOf(it.url) ?: it.url) } }
         val lock = Any()
-        if (all.isNotEmpty()) send(StreamRank.rank(all.toList(), opts))
+        var complete = false
 
-        suspend fun push(more: List<Stream>) {
+        fun push(more: List<Stream>) {
             if (more.isEmpty()) return
             val snap = synchronized(lock) {
                 var added = false
-                for (s in more) if (seen.add(StreamRank.hashOf(s.url) ?: s.url)) { all.add(s); added = true }
+                for (x in more) if (seen.add(StreamRank.hashOf(x.url) ?: x.url)) { all.add(x); added = true }
                 if (added) all.toList() else null
             } ?: return
             val ranked = StreamRank.rank(snap, opts)
             streamCache[key] = StreamCacheEntry(ranked, System.currentTimeMillis(), false)
-            send(ranked)
+            s.state.value = SearchSnap(ranked, false)
         }
 
-        val candidates = addons.filter { it.supportsStream(type, id) }
-        val live = candidates.filterNot { SourceHealth.isSkippable(it.name) }.ifEmpty { candidates }
-        coroutineScope {
-            live.forEach { a -> launch { push(fetchAddon(a, type, id)) } }
-            if (title != null && csInstalled.isNotEmpty()) launch {
-                val se = CsResolver.seasonEpisodeOf(id)
-                val q = CsQuery(
-                    title.name, title.year.take(4).toIntOrNull(), type,
-                    se?.first ?: 1, se?.second ?: episode.takeIf { it > 0 } ?: 1
-                )
-                try {
-                    CsResolver.streams(csHost, q).collect { push(it) }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Throwable) {
+        try {
+            val candidates = addons.filter { it.supportsStream(type, id) }
+            val live = candidates.filterNot { SourceHealth.isSkippable(it.name) }.ifEmpty { candidates }
+            withTimeoutOrNull(SEARCH_HARD_MS) {
+                coroutineScope {
+                    live.forEach { a -> launch { push(fetchAddon(a, type, id)) } }
+                    if (title != null && csInstalled.isNotEmpty()) launch {
+                        val se = CsResolver.seasonEpisodeOf(id)
+                        val q = CsQuery(
+                            title.name, title.year.take(4).toIntOrNull(), type,
+                            se?.first ?: 1, se?.second ?: episode.takeIf { it > 0 } ?: 1
+                        )
+                        try {
+                            CsResolver.streams(csHost, q).collect { push(it) }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (_: Throwable) {
+                        }
+                    }
+                    if (title != null && (nuvioInstalled.isNotEmpty() || aniInstalled.isNotEmpty())) {
+                        val se = CsResolver.seasonEpisodeOf(id)
+                        val q = CsQuery(
+                            title.name, title.year.take(4).toIntOrNull(), type,
+                            se?.first ?: 1, se?.second ?: episode.takeIf { it > 0 } ?: 1
+                        )
+                        if (nuvioInstalled.isNotEmpty()) launch {
+                            try {
+                                NuvioResolver.streams(prefs.appCtx, nuvioHost, tmdbKey, id, q).collect { push(it) }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Throwable) {
+                            }
+                        }
+                        if (aniInstalled.isNotEmpty()) launch {
+                            try {
+                                AniResolver.streams(aniHost, q).collect { push(it) }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Throwable) {
+                            }
+                        }
+                    }
                 }
+                complete = true
             }
+        } finally {
+            // Runs on cancel too: a search stopped early still seeds the next one.
+            val finalList = synchronized(lock) { all.toList() }
+            val ranked = if (finalList.isEmpty()) finalList else StreamRank.rank(finalList, opts)
+            if (ranked.isNotEmpty()) streamCache[key] = StreamCacheEntry(ranked, System.currentTimeMillis(), complete)
+            else streamCache.remove(key)
+            liveSearches.remove(key, s)
+            s.state.value = SearchSnap(ranked, true)
         }
-        val finalList = synchronized(lock) { all.toList() }
-        if (finalList.isNotEmpty()) streamCache[key] = StreamCacheEntry(StreamRank.rank(finalList, opts), System.currentTimeMillis(), true)
-        else streamCache.remove(key)
+    }
+
+    /**
+     * Streams for a title from every Stremio addon that handles [id] AND every installed CloudStream source, as a growing
+     * list: each source's results are added the moment it answers, ranked best-first (see [StreamRank]). Sources that
+     * have been failing are skipped for a while, duplicates (same link, same torrent hash) are merged, and a finished
+     * search is cached for a few minutes. If a background search for the same episode is already running (see
+     * [prefetchForDetail] / [warmStreams]), this joins it and starts from what it already has.
+     */
+    fun streamsFlow(type: String, id: String, title: Title?, episode: Int): Flow<List<Stream>> = flow {
+        val cached = freshCache(streamKey(type, id, episode))
+        if (cached != null && cached.complete) {
+            emit(StreamRank.rank(cached.list, rankOpts))
+            return@flow
+        }
+        val search = searchFor(type, id, title, episode)
+        emitAll(search.state.transformWhile { snap ->
+            if (snap.list.isNotEmpty()) emit(snap.list)
+            !snap.done
+        })
     }.flowOn(Dispatchers.Default)
+
+    /** Starts (or joins) a search in the background so the results are ready when the viewer asks for them. */
+    fun warmStreams(type: String, id: String, title: Title?, episode: Int) {
+        if (!canStream || id.isBlank()) return
+        if (freshCache(streamKey(type, id, episode))?.complete == true) return
+        searchFor(type, id, title, episode)
+    }
+
+    private var detailWarm: Job? = null
+    private var detailWarmKey: String? = null
+
+    /**
+     * Called when a details page opens, with what its Play / Resume button would play. After a short pause (so scrolling
+     * past titles doesn't search each one) the sources are searched in the background; opening the picker then picks up
+     * the running or finished search. Opening another details page drops this one's search unless something is already
+     * using it (the picker, Auto-resolve).
+     */
+    fun prefetchForDetail(type: String, id: String, title: Title?, episode: Int) {
+        if (!canStream || id.isBlank()) return
+        val key = streamKey(type, id, episode)
+        if (key == detailWarmKey && (detailWarm?.isActive == true || liveSearches.containsKey(key) || freshCache(key) != null)) return
+        releaseDetailPrefetch()
+        detailWarmKey = key
+        detailWarm = appScope.launch {
+            delay(DETAIL_PREFETCH_DELAY_MS)
+            warmStreams(type, id, title, episode)
+        }
+    }
+
+    /** Stops the details-page search if nothing is waiting on it. Safe to call any time. */
+    fun releaseDetailPrefetch() {
+        detailWarm?.cancel()
+        detailWarm = null
+        val k = detailWarmKey ?: return
+        detailWarmKey = null
+        liveSearches[k]?.let { if (it.state.subscriptionCount.value == 0) it.job?.cancel() }
+    }
+
+    /**
+     * The next episode on the source the viewer is already watching ([source] is [Stream.addon]). Takes that source's
+     * best links for the episode (usually already found by [warmStreams] during the previous one), checks them with a
+     * real request and returns the first that answers. Null when the source has nothing playable for it, or doesn't
+     * answer within [SAME_SOURCE_WAIT_MS]: the caller then falls back to the normal picker / Auto-resolve.
+     */
+    suspend fun resolveFromSource(
+        type: String, id: String, title: Title?, episode: Int, source: String,
+        lang: StreamLang = StreamLang.ANY, anime: Boolean = false, allowTorrent: Boolean = false
+    ): Stream? {
+        if (source.isBlank()) return null
+        val o = rankOpts
+        val tried = HashSet<String>()
+        return withTimeoutOrNull(SAME_SOURCE_WAIT_MS) {
+            streamsFlow(type, id, title, episode).mapNotNull { list ->
+                val cands = list.filter {
+                    it.addon == source && !it.external && it.url !in tried && !SourceHealth.isBad(it.url) &&
+                        (!it.torrent || (allowTorrent && o.allowTorrent)) && !StreamRank.isCam(it) &&
+                        lang.matches(it, title?.name, anime || type == "anime")
+                }.take(2)
+                var win: Stream? = null
+                for (s in cands) {
+                    tried += s.url
+                    // A torrent can't be probed like a link; it is the same swarm-type the viewer already chose.
+                    if (s.torrent || StreamProbe.ok(s)) { win = s; break }
+                }
+                win
+            }.firstOrNull()
+        }
+    }
 
     /** What Auto-resolve is doing right now, for the "Finding the best stream" screen. */
     data class AutoState(val phase: String = "Searching your sources…", val sources: Int = 0, val found: Int = 0)

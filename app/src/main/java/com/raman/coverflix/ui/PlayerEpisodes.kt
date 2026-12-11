@@ -51,7 +51,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 
-internal data class PlayerEpisode(val name: String, val still: String?, val code: String, val request: StreamReq)
+internal data class PlayerEpisode(val name: String, val still: String?, val code: String, val request: StreamReq, val number: Int = 0)
 
 internal data class EpisodeTab(val id: Int, val name: String)
 
@@ -88,7 +88,7 @@ internal fun rememberPlayerEpisodes(ctx: PlayCtx?, data: AppData): PlayerEpisode
                         val label = listOfNotNull(prefix, state.labelOf(id), "E${e.number}").joinToString(" · ")
                         PlayerEpisode(
                             e.title ?: "Episode ${e.number}", e.still, "E${e.number}",
-                            StreamReq("anime", e.videoId, label, e.number, entry.toTitle())
+                            StreamReq("anime", e.videoId, label, e.number, entry.toTitle()), e.number
                         )
                     }
                 }
@@ -111,6 +111,11 @@ private fun flatEpisodes(ctx: PlayCtx, data: AppData, prefix: String): PlayerEpi
         all = runCatching {
             when {
                 t.src.startsWith("http") -> data.addonFor(t.src)?.let { Addons.metaDetail(it, t.type.ifBlank { "series" }, t.id).second }.orEmpty()
+                    .let { eps ->
+                        // Addon series without stills: borrow TMDB's (same as the details page).
+                        val imdb = eps.firstOrNull()?.videoId?.substringBefore(':')?.takeIf { it.startsWith("tt") }
+                        if (t.kind == Kind.SERIES && imdb != null) Tmdb.fillEpisodes(data.tmdbKey, imdb, eps) else eps
+                    }
                 t.kind == Kind.ANIME -> data.animeEpisodesFor(t.malId.ifBlank { t.id })
                 data.tmdbKey.isNotBlank() -> {
                     val detail = Tmdb.detail(data.tmdbKey, t)
@@ -132,11 +137,11 @@ private fun flatEpisodes(ctx: PlayCtx, data: AppData, prefix: String): PlayerEpi
     val current = list.firstOrNull { it.videoId == ctx.videoId }?.season ?: seasons.firstOrNull() ?: 1
     val selected = picked ?: current
     fun item(e: Episode) = PlayerEpisode(
-        e.title.ifBlank { "Episode ${e.number}" }, null, "E${e.number}",
+        e.title.ifBlank { "Episode ${e.number}" }, e.still, if (seasons.size > 1 && e.season > 0) "S${e.season} · E${e.number}" else "E${e.number}",
         StreamReq(
             ctx.streamType, e.videoId, "$prefix · S${e.season}E${e.number}",
             if (ctx.streamType == "anime" && e.season == 1 && e.number > 0) e.number else 0, t
-        )
+        ), e.number
     )
     return PlayerEpisodes(
         if (seasons.size > 1) seasons.map { EpisodeTab(it, if (it == 0) "Specials" else "Season $it") } else emptyList(),

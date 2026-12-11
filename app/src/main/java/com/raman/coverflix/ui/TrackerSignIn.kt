@@ -56,8 +56,8 @@ fun TrackerSignInDialog(label: String, url: String, onDismiss: () -> Unit, onRed
             Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 20.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 GlassIconButton(Ti.X, "Close", onDismiss, solid = 1f)
                 Column(Modifier.padding(start = 14.dp)) {
-                    Text("Sign in to $label", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text("Secure sign-in on $label's own page", color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+                    DialogTitle("Sign in to $label")
+                    Text("You're on $label's own page. Reikai never sees your password.", color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 }
             }
             Box(Modifier.fillMaxWidth()) {

@@ -13,7 +13,8 @@ object FlixDims {
     val posterRadius = 12.dp
     val buttonRadius = 20.dp
     val chipRadius = 12.dp
-    val screenPad = 20.dp
+    // TV: wider side margins (overscan-safe, and rows line up with the hero text like Google TV).
+    val screenPad get() = if (FlixLayout.isTv) 32.dp else 20.dp
     val cardGap = 12.dp
     val sectionGap = 32.dp
     val small = 8.dp

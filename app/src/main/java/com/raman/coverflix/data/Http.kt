@@ -25,7 +25,7 @@ class HttpException(val code: Int, val body: String, val retryAfterSec: Int = 0)
  * so timeouts and "user typed another letter" cancellations free the connection immediately.
  */
 object Http {
-    private const val UA = "Mozilla/5.0 (Linux; Android 14) Reikai/1.1"
+    private val UA = "Mozilla/5.0 (Linux; Android 14) Reikai/${com.raman.coverflix.BuildConfig.VERSION_NAME}"
     private val client = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(15, TimeUnit.SECONDS)

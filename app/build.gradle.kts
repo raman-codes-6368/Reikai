@@ -3,6 +3,7 @@ import java.util.Properties
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
+    alias(libs.plugins.kotlin.serialization)
 }
 
 // Developer-owned OAuth client ids for AniList / MyAnimeList (public identifiers, never client secrets).
@@ -27,11 +28,12 @@ android {
         applicationId = "com.raman.coverflix"
         minSdk = 26
         targetSdk = 37
-        versionCode = 6
-        versionName = "0.1.4"
+        versionCode = 7
+        versionName = "0.1.5"
 
         buildConfigField("String", "ANILIST_CLIENT_ID", "\"${oauthId("ANILIST_CLIENT_ID")}\"")
         buildConfigField("String", "MAL_CLIENT_ID", "\"${oauthId("MAL_CLIENT_ID")}\"")
+        buildConfigField("String", "OPENSUBTITLES_API_KEY", "\"${oauthId("OPENSUBTITLES_API_KEY")}\"")
     }
 
     buildTypes {
@@ -112,6 +114,18 @@ dependencies {
     implementation("org.libtorrent4j:libtorrent4j-android-arm64:2.1.0-31")
     implementation("org.libtorrent4j:libtorrent4j-android-arm:2.1.0-31")
     implementation("org.nanohttpd:nanohttpd:2.3.1")
+
+    // ── Nuvio plugin scrapers (JavaScript) run in QuickJS ──
+    implementation("io.github.dokar3:quickjs-kt:1.1.3")
+
+    // ── Aniyomi extension runtime: the source API Reikai vendors (eu.kanade.tachiyomi.*) needs these, and the extensions
+    //    (compiled against them) resolve them from the app ──
+    implementation("com.github.mihonapp:injekt:91edab2317")
+    implementation("io.reactivex:rxjava:1.3.8")
+    implementation("org.jsoup:jsoup:1.22.2")
+    implementation("androidx.preference:preference-ktx:1.2.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json-okio:1.9.0")
 }
 
 tasks.configureEach {

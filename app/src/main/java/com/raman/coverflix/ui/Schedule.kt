@@ -113,7 +113,7 @@ fun ScheduleScreen(data: AppData, onBack: () -> Unit, onOpen: (Title) -> Unit) {
                     state = listState, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 32.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.navigationBarsPadding()
                 ) {
-                    items(shown, key = { "${it.title.id}-${it.episode}" }) { a -> AiringRow(a, zone) { onOpen(a.title) } }
+                    items(shown.distinctBy { "${it.title.id}-${it.episode}" }, key = { "${it.title.id}-${it.episode}" }) { a -> AiringRow(a, zone) { onOpen(a.title) } }
                 }
             }
         }

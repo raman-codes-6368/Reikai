@@ -105,7 +105,7 @@ fun LiveScreen(
         if (data.favorites.isNotEmpty()) item(key = "favs") {
             ChannelShelf("Your favourites", data.favorites.toList(), data, onPlay) { onSeeAll(LiveSource("Favourites", LiveSource.FAV)) }
         }
-        items(sources, key = { it.url }) { src -> LiveShelf(src, data, onPlay) { onSeeAll(src) } }
+        items(sources.distinctBy { it.url }, key = { it.url }) { src -> LiveShelf(src, data, onPlay) { onSeeAll(src) } }
     }
     if (searching) SearchOverlay { ChannelsScreen(data, LiveSource("Search", LiveSource.ALL), { searching = false }, onPlay, autoFocus = true) }
     if (pickingCountry) CountryPickerDialog(data) { pickingCountry = false }
@@ -122,45 +122,26 @@ private fun CountryPickerDialog(data: AppData, onDismiss: () -> Unit) {
     }
     val shown = remember(query) { countries.filter { query.isBlank() || it.second.contains(query.trim(), ignoreCase = true) } }
     fun choose(choice: String) { data.setLiveCountry(choice); onDismiss() }
-    androidx.compose.material3.AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Live TV country", fontWeight = FontWeight.Bold) },
-        text = {
-            Column {
-                androidx.compose.material3.OutlinedTextField(
-                    value = query, onValueChange = { query = it }, singleLine = true, placeholder = { Text("Search country") },
-                    modifier = Modifier.fillMaxWidth()
-                )
-                androidx.compose.foundation.lazy.LazyColumn(Modifier.padding(top = 8.dp).height(340.dp)) {
-                    if (query.isBlank()) {
-                        item {
-                            CountryRow("📍", "Auto-detect (${Iptv.countryName(data.detectedCountry)})", data.liveCountryChoice == "auto") { choose("auto") }
-                        }
-                        item { CountryRow("🌍", "Worldwide", data.liveCountryChoice == "WORLD") { choose("WORLD") } }
-                    }
-                    items(shown.size) { i ->
-                        val (code, name) = shown[i]
-                        CountryRow(Iptv.flag(code), name, data.liveCountryChoice.equals(code, true)) { choose(code) }
-                    }
-                }
-            }
-        },
-        confirmButton = { androidx.compose.material3.TextButton(onClick = onDismiss) { Text("Close") } },
-        containerColor = cs.surfaceContainerHigh
-    )
-}
-
-@Composable
-private fun CountryRow(flag: String, name: String, selected: Boolean, onClick: () -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(if (selected) cs.primaryContainer else androidx.compose.ui.graphics.Color.Transparent)
-            .bounceClick(onClick).padding(horizontal = 12.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
+    FlixDialog(
+        onDismiss, title = "Live TV country", subtitle = "Which channels the Live tab shows.",
+        scroll = false, actions = { DialogButton("Close", onDismiss) }
     ) {
-        Text(flag, style = MaterialTheme.typography.titleLarge)
-        Text(name, Modifier.weight(1f).padding(start = 14.dp), fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal)
-        if (selected) Icon(Ti.Check, null, Modifier.size(20.dp), tint = cs.primary)
+        DialogSearchField(query, { query = it }, "Search countries")
+        androidx.compose.foundation.lazy.LazyColumn(Modifier.padding(top = 10.dp).height(340.dp)) {
+            if (query.isBlank()) {
+                item {
+                    DialogOption(
+                        "Automatic", data.liveCountryChoice == "auto", { choose("auto") },
+                        subtitle = "Follows this device (${Iptv.countryName(data.detectedCountry)})", leadingText = "📍"
+                    )
+                }
+                item { DialogOption("Worldwide", data.liveCountryChoice == "WORLD", { choose("WORLD") }, leadingText = "🌍") }
+            }
+            items(shown.size) { i ->
+                val (code, name) = shown[i]
+                DialogOption(name, data.liveCountryChoice.equals(code, true), { choose(code) }, leadingText = Iptv.flag(code))
+            }
+        }
     }
 }
 
@@ -207,7 +188,7 @@ private fun ChannelShelf(title: String, channels: List<Channel>, data: AppData, 
             }
         }
         LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            items(channels, key = { it.url + it.name }) { ch ->
+            items(channels.distinctBy { it.url + it.name }, key = { it.url + it.name }) { ch ->
                 ChannelCard(ch, data.isFavorite(ch), { onPlay(ch) }, { data.toggleFavorite(ch) })
             }
         }
@@ -281,7 +262,7 @@ private fun ChannelHero(
                     )
                 )
                 // A huge, blurred copy of the logo gives each channel its own colour wash.
-                val canBlur = Build.VERSION.SDK_INT >= 31
+                val canBlur = Build.VERSION.SDK_INT >= 31 && !FlixLayout.isTv // a 48dp blur is too heavy for TV GPUs
                 AsyncImage(
                     ch.logo, null, contentScale = ContentScale.Crop,
                     modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().height(height * 0.8f)

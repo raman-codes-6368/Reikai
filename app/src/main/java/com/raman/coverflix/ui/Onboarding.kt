@@ -2,6 +2,7 @@
 
 package com.raman.coverflix.ui
 
+import androidx.compose.foundation.layout.widthIn
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -97,7 +98,7 @@ fun OnboardingScreen(data: AppData, onDone: () -> Unit) {
     BackHandler(enabled = page > 0) { go(page - 1) }
 
     Box(
-        Modifier.fillMaxSize().background(cs.background)
+        Modifier.fillMaxSize().tvOverlay().background(cs.background)
             .scrimClickable { }
             .drawBehind {
                 drawRect(
@@ -108,7 +109,11 @@ fun OnboardingScreen(data: AppData, onDone: () -> Unit) {
                 )
             }
     ) {
-        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
+        // TV: a centred column of phone-like width instead of a page stretched across a 16:9 screen.
+        Column(
+            Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()
+                .then(if (FlixLayout.isTv) Modifier.align(Alignment.Center).widthIn(max = 620.dp) else Modifier)
+        ) {
             // top row: back arrow (after the first page) and Skip (tutorial pages only)
             Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(40.dp), Alignment.CenterStart) {

@@ -79,6 +79,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import kotlinx.coroutines.delay
 import com.raman.coverflix.data.Addons
+import com.raman.coverflix.data.OpenSubtitles
 import com.raman.coverflix.data.Cloudstream
 import com.raman.coverflix.data.CsPlugin
 import com.raman.coverflix.data.CsRepo
@@ -102,14 +103,14 @@ private object ProfileNav { var page by mutableStateOf<String?>(null) }
 
 private fun parentOf(p: String?): String? = when {
     p == null || p == "settings" -> null // Settings sits right above the Profile page (the tab's root)
-    p.startsWith("repo:") -> "sources"
+    p.startsWith("repo:") || p.startsWith("nuvio:") || p.startsWith("ani:") -> "sources"
     else -> "settings"
 }
 
 private fun depthOf(p: String?): Int = when {
     p == null -> 0
     p == "settings" -> 1
-    p.startsWith("repo:") -> 3
+    p.startsWith("repo:") || p.startsWith("nuvio:") || p.startsWith("ani:") -> 3
     else -> 2
 }
 
@@ -155,6 +156,8 @@ fun ProfileScreen(
             p == "player" -> PlayerSettingsPage(back)
             p == "notifications" -> NotificationsPage(back)
             p.startsWith("repo:") -> RepoPage(data, p.removePrefix("repo:").toIntOrNull() ?: -1, back)
+            p.startsWith("nuvio:") -> NuvioRepoPage(data, p.removePrefix("nuvio:").toIntOrNull() ?: -1, back)
+            p.startsWith("ani:") -> AniRepoPage(data, p.removePrefix("ani:").toIntOrNull() ?: -1, back)
             p == "developer" -> DeveloperPage(back)
             else -> AboutPage(back)
         }
@@ -368,7 +371,7 @@ private fun ProfileHome(
             if (me.covers.isNotEmpty()) item {
                 SectionHeader("Favourites", Modifier.padding(start = 20.dp, end = 20.dp, top = 28.dp, bottom = 12.dp))
                 LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    rowItems(me.covers, key = { it }) { url ->
+                    rowItems(me.covers.distinct(), key = { it }) { url ->
                         Box(
                             Modifier.width(112.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(18.dp))
                                 .background(cs.surfaceContainerHighest)
@@ -382,7 +385,7 @@ private fun ProfileHome(
             item {
                 SectionHeader("Who’s watching", Modifier.padding(start = 20.dp, end = 20.dp, top = 28.dp, bottom = 12.dp))
                 LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    rowItems(data.profiles.toList(), key = { it.id }) { p ->
+                    rowItems(data.profiles.toList().distinctBy { it.id }, key = { it.id }) { p ->
                         val active = p.id == data.activeProfileId
                         Column(
                             Modifier.width(80.dp).bounceClick { if (active) editing = p else if (p.locked) unlocking = p else data.switchProfile(p.id) },
@@ -446,7 +449,7 @@ private fun ProfileHome(
                         Modifier.padding(top = 14.dp), contentPadding = PaddingValues(horizontal = 20.dp),
                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        rowItems(data.watchlist.filter { shown == null || data.statusOf(it) == shown }, key = { it.key }) {
+                        rowItems(data.watchlist.filter { shown == null || data.statusOf(it) == shown }.distinctBy { it.key }, key = { it.key }) {
                             PosterCard(it, onClick = { onOpen(it) }, saved = true, onLongClick = { data.listTarget = it })
                         }
                     }
@@ -466,7 +469,7 @@ private fun ProfileHome(
                     Modifier.padding(top = 14.dp), contentPadding = PaddingValues(horizontal = 20.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    rowItems(data.library.filter { it.status == cur }, key = { it.title.key }) { e ->
+                    rowItems(data.library.filter { it.status == cur }.distinctBy { it.title.key }, key = { it.title.key }) { e ->
                         PosterCard(e.title, onClick = { onOpen(e.title) }, saved = false)
                     }
                 }
@@ -474,7 +477,7 @@ private fun ProfileHome(
             if (data.recent.isNotEmpty()) item {
                 SectionHeader("Recently viewed", Modifier.padding(start = 20.dp, end = 20.dp, top = 30.dp, bottom = 12.dp))
                 LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    rowItems(data.recent.toList(), key = { it.key }) { PosterCard(it, onClick = { onOpen(it) }) }
+                    rowItems(data.recent.toList().distinctBy { it.key }, key = { it.key }) { PosterCard(it, onClick = { onOpen(it) }) }
                 }
             }
         }
@@ -505,9 +508,13 @@ private fun ProfileHome(
 @Composable
 private fun PageScaffold(title: String, subtitle: String, onBack: (() -> Unit)?, content: LazyListScope.() -> Unit) {
     val cs = MaterialTheme.colorScheme
+    // TV: settings read as a centred column (like Google TV's), not rows stretched edge to edge of the screen.
+    val tv = FlixLayout.isTv
+    val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
+    val side = if (tv) ((screenW - 80 - 760) / 2).coerceAtLeast(40).dp else 20.dp
     LazyColumn(
         Modifier.fillMaxSize().blurSource(LocalHaze.current).statusBarsPadding(),
-        contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 140.dp),
+        contentPadding = PaddingValues(start = side, end = side, top = if (tv) 28.dp else 12.dp, bottom = if (tv) 48.dp else 140.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
@@ -573,7 +580,13 @@ private fun SourcesPage(data: AppData, onBack: () -> Unit, onPage: (String) -> U
     var repoUrl by remember { mutableStateOf("") }
     var repoBusy by remember { mutableStateOf(false) }
     var repoMsg by remember { mutableStateOf<String?>(null) }
-    PageScaffold("Sources", "${data.addons.size} addons · ${data.csRepos.size} repositories · ${data.csInstalled.size} plugins installed", onBack) {
+    var nvUrl by remember { mutableStateOf("") }
+    var nvBusy by remember { mutableStateOf(false) }
+    var nvMsg by remember { mutableStateOf<String?>(null) }
+    var anUrl by remember { mutableStateOf("") }
+    var anBusy by remember { mutableStateOf(false) }
+    var anMsg by remember { mutableStateOf<String?>(null) }
+    PageScaffold("Sources", "${data.addons.size} addons · ${data.csRepos.size + data.nuvioRepos.size + data.aniRepos.size} repositories · ${data.csInstalled.size + data.nuvioInstalled.size + data.aniInstalled.size} plugins installed", onBack) {
         item { SourceLabel("Playback") }
         item { PlaybackSettings(data) }
         item { Box(Modifier.padding(top = 16.dp)) { SourceLabel("Stremio / Nuvio addons") } }
@@ -670,6 +683,140 @@ private fun SourcesPage(data: AppData, onBack: () -> Unit, onPage: (String) -> U
                 repoMsg?.let { Text(it, color = cs.tertiary, style = MaterialTheme.typography.bodySmall) }
             }
         }
+
+
+        item { Box(Modifier.padding(top = 16.dp)) { SourceLabel("Nuvio plugin repositories") } }
+        item {
+            InfoCard(
+                "Add a Nuvio plugin repository (its manifest.json link or its GitHub link), then open it and install the scrapers you want. " +
+                        "Scrapers are small JavaScript files that run in a sandbox inside Reikai and are searched whenever you press Play. " +
+                        "Plugins are third-party code: only install ones you trust."
+            )
+        }
+        items(data.nuvioRepos.toList().size) { i ->
+            val r = data.nuvioRepos[i]
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainer)
+                    .bounceClick { onPage("nuvio:$i") }.padding(start = 18.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(r.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        (data.nuvioInstalledCount(r).takeIf { it > 0 }?.let { "$it installed · " } ?: "") + r.description.ifBlank { r.url },
+                        color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall
+                    )
+                }
+                FlixChip("Remove", false, { data.removeNuvioRepo(r) })
+            }
+        }
+        item {
+            Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                ProfileField(nvUrl, { nvUrl = it }, "Nuvio manifest.json or repository link")
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    BouncyButton("Paste", null, { clipboardText(ctx)?.let { nvUrl = it.trim() } }, Modifier.weight(1f), filled = false, vPad = 16.dp)
+                    BouncyButton(if (nvBusy) "Adding…" else "Add repo", Ti.Plus, {
+                        if (!nvBusy && nvUrl.isNotBlank()) scope.launch {
+                            nvBusy = true; nvMsg = null
+                            runCatching { com.raman.coverflix.nuvio.NuvioRepos.resolve(nvUrl) }
+                                .onSuccess { data.addNuvioRepo(it); nvUrl = ""; nvMsg = "Added ${it.name}" }
+                                .onFailure { nvMsg = it.message ?: "Couldn’t read that repository" }
+                            nvBusy = false
+                        }
+                    }, Modifier.weight(1.4f), vPad = 16.dp)
+                }
+                nvMsg?.let { Text(it, color = cs.tertiary, style = MaterialTheme.typography.bodySmall) }
+            }
+        }
+
+        item { Box(Modifier.padding(top = 16.dp)) { SourceLabel("Aniyomi extension repositories") } }
+        item {
+            InfoCard(
+                "Add an Aniyomi anime extension repository (its index.min.json link, an aniyomi:// link or user/repo on GitHub), then open it and " +
+                        "install the extensions you want. Extensions run inside Reikai and are searched whenever you press Play. " +
+                        "Extensions are third-party code: only install ones you trust."
+            )
+        }
+        items(data.aniRepos.toList().size) { i ->
+            val r = data.aniRepos[i]
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainer)
+                    .bounceClick { onPage("ani:$i") }.padding(start = 18.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(r.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        (data.aniInstalledCount(r).takeIf { it > 0 }?.let { "$it installed · " } ?: "") + r.description.ifBlank { r.url },
+                        color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall
+                    )
+                }
+                FlixChip("Remove", false, { data.removeAniRepo(r) })
+            }
+        }
+        item {
+            Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                ProfileField(anUrl, { anUrl = it }, "Extension repository link")
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    BouncyButton("Paste", null, { clipboardText(ctx)?.let { anUrl = it.trim() } }, Modifier.weight(1f), filled = false, vPad = 16.dp)
+                    BouncyButton(if (anBusy) "Adding…" else "Add repo", Ti.Plus, {
+                        if (!anBusy && anUrl.isNotBlank()) scope.launch {
+                            anBusy = true; anMsg = null
+                            runCatching { com.raman.coverflix.ani.AniRepos.resolve(anUrl) }
+                                .onSuccess { data.addAniRepo(it); anUrl = ""; anMsg = "Added ${it.name}" }
+                                .onFailure { anMsg = it.message ?: "Couldn’t read that repository" }
+                            anBusy = false
+                        }
+                    }, Modifier.weight(1.4f), vPad = 16.dp)
+                }
+                anMsg?.let { Text(it, color = cs.tertiary, style = MaterialTheme.typography.bodySmall) }
+            }
+        }
+
+        item { Box(Modifier.padding(top = 16.dp)) { SourceLabel("OpenSubtitles") } }
+        item { OpenSubtitlesSettings() }
+    }
+}
+
+/** API key, optional account (higher daily download quota), preferred languages and offline behaviour. */
+@Composable
+private fun OpenSubtitlesSettings() {
+    val cs = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    var user by remember { mutableStateOf(OpenSubtitles.username) }
+    var pass by remember { mutableStateOf(OpenSubtitles.password) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        InfoCard(
+            "Search and download subtitles from opensubtitles.com in the player (Subtitles → Search OpenSubtitles). " +
+                    "Downloads without an account are limited per day; sign in with your OpenSubtitles account for more."
+        )
+        ProfileField(user, { user = it }, "Username (optional)")
+        ProfileField(pass, { pass = it }, "Password (optional)")
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            BouncyButton("Save account", null, {
+                OpenSubtitles.updateAccount(user, pass); msg = "Account saved"
+            }, Modifier.weight(1f), filled = false, vPad = 16.dp)
+            BouncyButton("Test sign-in", null, {
+                OpenSubtitles.updateAccount(user, pass)
+                scope.launch { msg = OpenSubtitles.testSignIn() }
+            }, Modifier.weight(1f), vPad = 16.dp)
+        }
+        Column(Modifier.fillMaxWidth().flixCard().padding(horizontal = 16.dp, vertical = 10.dp)) {
+            Text("Languages", fontWeight = FontWeight.Bold)
+            FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                (OpenSubtitles.commonLanguages + OpenSubtitles.languages).distinct().forEach { c ->
+                    FlixChip(c.uppercase(), c in OpenSubtitles.languages, { OpenSubtitles.toggleLanguage(c) })
+                }
+            }
+            SwitchRow("Include hearing-impaired subtitles", "Turn off to hide results with sound descriptions.", OpenSubtitles.includeHearingImpaired) {
+                OpenSubtitles.updateIncludeHearingImpaired(it)
+            }
+            SwitchRow("Add subtitles to offline downloads", "Saves the best match in your first language with the video.", OpenSubtitles.offlineAuto) {
+                OpenSubtitles.updateOfflineAuto(it)
+            }
+        }
+        msg?.let { Text(it, color = cs.tertiary, style = MaterialTheme.typography.bodySmall) }
     }
 }
 
@@ -881,6 +1028,33 @@ private fun RepoPage(data: AppData, index: Int, onBack: () -> Unit) {
             busy = busy - key(p)
         }
     }
+    // Install all: one plugin at a time (parallel installs fight over the plugin loader), with live progress.
+    var bulk by remember(index) { mutableStateOf<Pair<Int, Int>?>(null) } // done to total, null when idle
+    fun installAll(list: List<CsPlugin>) {
+        val r = repo ?: return
+        if (bulk != null || list.isEmpty()) return
+        bulk = 0 to list.size
+        scope.launch {
+            var ok = 0
+            var sources = 0
+            list.forEachIndexed { i, p ->
+                busy = busy + key(p)
+                try {
+                    sources += data.installCsPlugin(r, p)
+                    ok++
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    busy = busy - key(p); bulk = null; throw e
+                } catch (_: Throwable) {
+                }
+                busy = busy - key(p)
+                bulk = (i + 1) to list.size
+            }
+            val failedCount = list.size - ok
+            note = "Installed $ok of ${list.size} plugin${if (list.size == 1) "" else "s"} · $sources source${if (sources == 1) "" else "s"} ready" +
+                    if (failedCount > 0) " · $failedCount failed" else ""
+            bulk = null
+        }
+    }
     LaunchedEffect(index, repo?.url) {
         if (repo != null) {
             val r = runCatching { Cloudstream.plugins(repo) }
@@ -888,6 +1062,40 @@ private fun RepoPage(data: AppData, index: Int, onBack: () -> Unit) {
         }
     }
     PageScaffold(repo?.name ?: "Repository", plugins?.let { "${it.size} plugins" } ?: "Loading…", onBack) {
+        // Top of the page: everything in the repo that isn't installed yet (or has an update), in one tap.
+        val all = plugins
+        if (repo != null && all != null) {
+            val missing = all.filter { it.working && data.csInstalledVersion(repo, it).let { v -> v == null || v < it.version } }
+            val progress = bulk
+            item {
+                when {
+                    progress != null -> Column(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.primaryContainer).padding(16.dp)
+                    ) {
+                        Text(
+                            "Installing ${minOf(progress.first + 1, progress.second)} of ${progress.second}…",
+                            color = cs.onPrimaryContainer, fontWeight = FontWeight.Bold
+                        )
+                        androidx.compose.material3.LinearProgressIndicator(
+                            progress = { if (progress.second == 0) 0f else progress.first / progress.second.toFloat() },
+                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(50)),
+                            color = cs.primary, trackColor = cs.onPrimaryContainer.copy(alpha = 0.15f)
+                        )
+                    }
+                    missing.isNotEmpty() -> BouncyButton(
+                        "Install all · ${missing.size} plugin${if (missing.size == 1) "" else "s"}", Ti.Download,
+                        { installAll(missing) }, Modifier.fillMaxWidth(), vPad = 16.dp
+                    )
+                    all.isNotEmpty() -> Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainer).padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Ti.Check, null, Modifier.size(20.dp), tint = cs.primary)
+                        Text("All plugins installed", Modifier.padding(start = 10.dp), color = cs.primary, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
         item { InfoCard("Install a plugin to search its source whenever you press Play. Plugins are third-party code from this repository.") }
         item { ProfileField(filter, { filter = it }, "Search plugins") }
         note?.let { n -> item { Text(n, color = cs.tertiary, style = MaterialTheme.typography.bodySmall) } }
@@ -897,11 +1105,12 @@ private fun RepoPage(data: AppData, index: Int, onBack: () -> Unit) {
             list == null -> item { Loading() }
             else -> {
                 val shown = list.filter { filter.isBlank() || it.name.contains(filter, true) || it.language.contains(filter, true) }
-                val todo = shown.filter { it.working && data.csInstalledVersion(repo!!, it) == null }
-                if (todo.isNotEmpty()) item {
+                val todo = repo?.let { r -> shown.filter { it.working && data.csInstalledVersion(r, it) == null } }.orEmpty()
+                // While searching: install just the matches.
+                if (filter.isNotBlank() && todo.isNotEmpty() && bulk == null) item {
                     BouncyButton(
                         "Install ${todo.size} shown plugin${if (todo.size == 1) "" else "s"}", Ti.Plus,
-                        { todo.forEach { install(it) } }, Modifier.fillMaxWidth(), filled = false, vPad = 14.dp
+                        { installAll(todo) }, Modifier.fillMaxWidth(), filled = false, vPad = 14.dp
                     )
                 }
                 items(shown.size) { i ->
@@ -929,6 +1138,233 @@ private fun RepoPage(data: AppData, index: Int, onBack: () -> Unit) {
                                 else -> Text("Installed", color = cs.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                             }
                             if (have != null) FlixChip("Remove", false, { repo?.let { data.uninstallCsPlugin(it, pl) } })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** A Nuvio repository: its scrapers, with install / update / remove. */
+@Composable
+private fun NuvioRepoPage(data: AppData, index: Int, onBack: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val repo = data.nuvioRepos.getOrNull(index)
+    var loaded by remember(index) { mutableStateOf<List<com.raman.coverflix.nuvio.NuvioScraper>?>(null) }
+    var failed by remember(index) { mutableStateOf(false) }
+    var filter by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    var busy by remember(index) { mutableStateOf(setOf<String>()) }
+    var note by remember(index) { mutableStateOf<String?>(null) }
+    var bulk by remember(index) { mutableStateOf<Pair<Int, Int>?>(null) }
+    fun install(s: com.raman.coverflix.nuvio.NuvioScraper) {
+        val r = repo ?: return
+        if (s.id in busy) return
+        busy = busy + s.id
+        scope.launch {
+            runCatching { data.installNuvioScraper(r, s) }
+                .onSuccess { note = "${s.name} is ready" }
+                .onFailure { note = it.message ?: "Couldn’t install ${s.name}" }
+            busy = busy - s.id
+        }
+    }
+    fun installAll(list: List<com.raman.coverflix.nuvio.NuvioScraper>) {
+        val r = repo ?: return
+        if (bulk != null || list.isEmpty()) return
+        bulk = 0 to list.size
+        scope.launch {
+            var ok = 0
+            list.forEachIndexed { i, s ->
+                busy = busy + s.id
+                try { data.installNuvioScraper(r, s); ok++ } catch (e: kotlinx.coroutines.CancellationException) { bulk = null; throw e } catch (_: Throwable) { }
+                busy = busy - s.id
+                bulk = (i + 1) to list.size
+            }
+            note = "Installed $ok of ${list.size} scraper${if (list.size == 1) "" else "s"}" + if (ok < list.size) " · ${list.size - ok} failed" else ""
+            bulk = null
+        }
+    }
+    LaunchedEffect(index, repo?.url) {
+        if (repo != null) {
+            val r = runCatching { com.raman.coverflix.nuvio.NuvioRepos.scrapers(repo) }
+            loaded = r.getOrNull(); failed = r.isFailure
+        }
+    }
+    PageScaffold(repo?.name ?: "Repository", loaded?.let { "${it.size} scrapers" } ?: "Loading…", onBack) {
+        val all = loaded
+        if (repo != null && all != null) {
+            val missing = all.filter { it.enabled && data.nuvioInstalledVersion(repo, it).let { v -> v == null || v != it.version } }
+            val progress = bulk
+            item {
+                when {
+                    progress != null -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.primaryContainer).padding(16.dp)) {
+                        Text("Installing ${minOf(progress.first + 1, progress.second)} of ${progress.second}…", color = cs.onPrimaryContainer, fontWeight = FontWeight.Bold)
+                        androidx.compose.material3.LinearProgressIndicator(
+                            progress = { if (progress.second == 0) 0f else progress.first / progress.second.toFloat() },
+                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(50)),
+                            color = cs.primary, trackColor = cs.onPrimaryContainer.copy(alpha = 0.15f)
+                        )
+                    }
+                    missing.isNotEmpty() -> BouncyButton(
+                        "Install all · ${missing.size} scraper${if (missing.size == 1) "" else "s"}", Ti.Download,
+                        { installAll(missing) }, Modifier.fillMaxWidth(), vPad = 16.dp
+                    )
+                    all.isNotEmpty() -> Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainer).padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Ti.Check, null, Modifier.size(20.dp), tint = cs.primary)
+                        Text("All scrapers installed", Modifier.padding(start = 10.dp), color = cs.primary, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+        item { InfoCard("Install a scraper to search its source whenever you press Play. Scrapers are third-party code from this repository.") }
+        item { ProfileField(filter, { filter = it }, "Search scrapers") }
+        note?.let { n -> item { Text(n, color = cs.tertiary, style = MaterialTheme.typography.bodySmall) } }
+        val list = loaded
+        when {
+            failed -> item { Note("Couldn’t load this repository’s scraper list.") }
+            list == null -> item { Loading() }
+            else -> {
+                val shown = list.filter { filter.isBlank() || it.name.contains(filter, true) || it.languages.any { l -> l.contains(filter, true) } }
+                items(shown.size) { i ->
+                    val sc = shown[i]
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainer).padding(16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(sc.name, Modifier.weight(1f), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("v${sc.version}", color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+                        }
+                        if (sc.description.isNotBlank()) Text(
+                            sc.description, Modifier.padding(top = 6.dp), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                            color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodySmall
+                        )
+                        FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            sc.languages.take(3).forEach { InfoPill(it.uppercase(), cs.primaryContainer, cs.onPrimaryContainer) }
+                            sc.types.take(3).forEach { InfoPill(it, cs.surfaceContainerHighest, cs.onSurface) }
+                            if (!sc.enabled) InfoPill("Down", cs.errorContainer, cs.onErrorContainer)
+                        }
+                        val have = repo?.let { data.nuvioInstalledVersion(it, sc) }
+                        Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            when {
+                                sc.id in busy -> Text("Installing…", color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
+                                have == null -> FlixChip("Install", true, { install(sc) })
+                                have != sc.version -> FlixChip("Update", true, { install(sc) })
+                                else -> Text("Installed", color = cs.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            }
+                            if (have != null) FlixChip("Remove", false, { repo?.let { data.uninstallNuvioScraper(it, sc) } })
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** An Aniyomi extension repository: its extensions, with install / update / remove. */
+@Composable
+private fun AniRepoPage(data: AppData, index: Int, onBack: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val repo = data.aniRepos.getOrNull(index)
+    var loaded by remember(index) { mutableStateOf<List<com.raman.coverflix.ani.AniExt>?>(null) }
+    var failed by remember(index) { mutableStateOf(false) }
+    var filter by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    var busy by remember(index) { mutableStateOf(setOf<String>()) }
+    var note by remember(index) { mutableStateOf<String?>(null) }
+    var bulk by remember(index) { mutableStateOf<Pair<Int, Int>?>(null) }
+    fun install(e: com.raman.coverflix.ani.AniExt) {
+        val r = repo ?: return
+        if (e.pkg in busy) return
+        busy = busy + e.pkg
+        scope.launch {
+            runCatching { data.installAniExt(r, e) }
+                .onSuccess { n -> note = "${e.name}: $n source${if (n == 1) "" else "s"} ready" }
+                .onFailure { note = it.message ?: "Couldn’t install ${e.name}" }
+            busy = busy - e.pkg
+        }
+    }
+    fun installAll(list: List<com.raman.coverflix.ani.AniExt>) {
+        val r = repo ?: return
+        if (bulk != null || list.isEmpty()) return
+        bulk = 0 to list.size
+        scope.launch {
+            var ok = 0
+            list.forEachIndexed { i, e ->
+                busy = busy + e.pkg
+                try { data.installAniExt(r, e); ok++ } catch (x: kotlinx.coroutines.CancellationException) { bulk = null; throw x } catch (_: Throwable) { }
+                busy = busy - e.pkg
+                bulk = (i + 1) to list.size
+            }
+            note = "Installed $ok of ${list.size} extension${if (list.size == 1) "" else "s"}" + if (ok < list.size) " · ${list.size - ok} failed" else ""
+            bulk = null
+        }
+    }
+    LaunchedEffect(index, repo?.url) {
+        if (repo != null) {
+            val r = runCatching { com.raman.coverflix.ani.AniRepos.extensions(repo) }
+            loaded = r.getOrNull(); failed = r.isFailure
+        }
+    }
+    PageScaffold(repo?.name ?: "Repository", loaded?.let { "${it.size} extensions" } ?: "Loading…", onBack) {
+        val all = loaded?.filter { !it.nsfw || com.raman.coverflix.data.AdultGate.allowed }
+        if (repo != null && all != null) {
+            val missing = all.filter { data.aniInstalledCode(repo, it).let { v -> v == null || v < it.code } }
+            val progress = bulk
+            item {
+                when {
+                    progress != null -> Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.primaryContainer).padding(16.dp)) {
+                        Text("Installing ${minOf(progress.first + 1, progress.second)} of ${progress.second}…", color = cs.onPrimaryContainer, fontWeight = FontWeight.Bold)
+                        androidx.compose.material3.LinearProgressIndicator(
+                            progress = { if (progress.second == 0) 0f else progress.first / progress.second.toFloat() },
+                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(50)),
+                            color = cs.primary, trackColor = cs.onPrimaryContainer.copy(alpha = 0.15f)
+                        )
+                    }
+                    missing.isNotEmpty() -> BouncyButton(
+                        "Install all · ${missing.size} extension${if (missing.size == 1) "" else "s"}", Ti.Download,
+                        { installAll(missing) }, Modifier.fillMaxWidth(), vPad = 16.dp
+                    )
+                    all.isNotEmpty() -> Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainer).padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Ti.Check, null, Modifier.size(20.dp), tint = cs.primary)
+                        Text("All extensions installed", Modifier.padding(start = 10.dp), color = cs.primary, fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+        item { InfoCard("Install an extension to search its sources whenever you press Play. Extensions are third-party code from this repository.") }
+        item { ProfileField(filter, { filter = it }, "Search extensions") }
+        note?.let { n -> item { Text(n, color = cs.tertiary, style = MaterialTheme.typography.bodySmall) } }
+        when {
+            failed -> item { Note("Couldn’t load this repository’s extension list.") }
+            all == null -> item { Loading() }
+            else -> {
+                val shown = all.filter { filter.isBlank() || it.name.contains(filter, true) || it.lang.contains(filter, true) }
+                items(shown.size) { i ->
+                    val ex = shown[i]
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainer).padding(16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(ex.name, Modifier.weight(1f), fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("v${ex.version}", color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+                        }
+                        FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            if (ex.lang.isNotBlank()) InfoPill(ex.lang.uppercase(), cs.primaryContainer, cs.onPrimaryContainer)
+                            if (ex.sources.size > 1) InfoPill("${ex.sources.size} sources", cs.surfaceContainerHighest, cs.onSurface)
+                            if (ex.nsfw) InfoPill("18+", cs.errorContainer, cs.onErrorContainer)
+                        }
+                        val have = repo?.let { data.aniInstalledCode(it, ex) }
+                        Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            when {
+                                ex.pkg in busy -> Text("Installing…", color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
+                                have == null -> FlixChip("Install", true, { install(ex) })
+                                have < ex.code -> FlixChip("Update", true, { install(ex) })
+                                else -> Text("Installed", color = cs.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                            }
+                            if (have != null) FlixChip("Remove", false, { repo?.let { data.uninstallAniExt(it, ex) } })
                         }
                     }
                 }
@@ -1400,7 +1836,7 @@ internal fun ProfileField(value: String, onChange: (String) -> Unit, hint: Strin
         value, onChange, Modifier.fillMaxWidth(), singleLine = true,
         placeholder = { Text(hint) }, shape = RoundedCornerShape(24.dp),
         colors = TextFieldDefaults.colors(
-            focusedContainerColor = cs.surfaceContainerHigh, unfocusedContainerColor = cs.surfaceContainerHigh,
+            focusedContainerColor = cs.surfaceContainerHighest, unfocusedContainerColor = cs.surfaceContainerHighest,
             focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent
         )
     )
@@ -1424,16 +1860,31 @@ internal fun ProfileEditorDialog(
     var tab by remember { mutableStateOf(EditTab.AVATAR) }
     var characters by remember { mutableStateOf(draft.avatarUrl.isNotBlank()) }
     var artBanner by remember { mutableStateOf(draft.bannerUrl.isNotBlank()) }
-    FlixDialog(onDismiss) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 22.dp)) {
+    fun save() {
+        val saved = if (existing == null) data.addProfile(draft) else draft.also { data.updateProfile(it) }
+        onSaved(saved)
+        onDismiss()
+    }
+    FlixDialog(
+        onDismiss,
+        actions = {
+            if (existing != null && data.profiles.size > 1) {
+                DialogButton("Delete", { data.deleteProfile(existing.id); onDismiss() }, danger = true)
+                Spacer(Modifier.weight(1f))
+            }
+            DialogButton("Cancel", onDismiss)
+            DialogButton("Save", ::save, primary = true, enabled = draft.name.isNotBlank())
+        }
+    ) {
+        Column(Modifier.padding(bottom = 4.dp)) {
             Box(Modifier.fillMaxWidth().height(180.dp)) {
                 ProfileBanner(draft, Modifier.fillMaxWidth().height(124.dp), fade = cs.surfaceContainerHigh, fadeStrength = 0.55f)
                 ProfilePic(draft, 100.dp, Modifier.align(Alignment.BottomCenter), selected = true)
             }
-            Column(Modifier.padding(horizontal = 22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    if (existing == null) "New profile" else "Edit profile", Modifier.padding(top = 6.dp, bottom = 14.dp),
-                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold
+            Column(Modifier.padding(horizontal = 24.dp)) {
+                DialogTitle(
+                    if (existing == null) "New profile" else "Edit profile",
+                    Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp, bottom = 14.dp)
                 )
                 ProfileField(draft.name, { draft = draft.copy(name = it.take(16)) }, "Name")
                 Spacer(Modifier.height(8.dp))
@@ -1507,7 +1958,7 @@ internal fun ProfileEditorDialog(
                 Spacer(Modifier.height(16.dp))
                 var pinDlg by remember { mutableStateOf<String?>(null) } // "set" | "remove"
                 Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(cs.surfaceContainerHigh)
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(cs.surfaceContainerHighest)
                         .clickable { pinDlg = if (draft.locked) "remove" else "set" }.padding(horizontal = 16.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -1536,17 +1987,6 @@ internal fun ProfileEditorDialog(
                         { pinDlg = null },
                         { draft = draft.copy(pinHash = "", pinSalt = ""); pinDlg = null }
                     )
-                }
-                Spacer(Modifier.height(20.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (existing != null && data.profiles.size > 1) {
-                        FlixIconButton(Ti.Trash, "Delete profile", { data.deleteProfile(existing.id); onDismiss() })
-                    }
-                    BouncyButton("Save", null, {
-                        val saved = if (existing == null) data.addProfile(draft) else draft.also { data.updateProfile(it) }
-                        onSaved(saved)
-                        onDismiss()
-                    }, Modifier.weight(1f), vPad = 18.dp)
                 }
             }
         }
@@ -1632,7 +2072,8 @@ fun WhoIsWatching(data: AppData, onDone: () -> Unit) {
     androidx.compose.runtime.LaunchedEffect(Unit) { shown = true }
     val p by androidx.compose.animation.core.animateFloatAsState(if (shown) 1f else 0f, flixSpring(0.6f, 420f), label = "pickerPop")
     Box(
-        Modifier.fillMaxSize().background(cs.background)
+        // TV: the picker takes the remote straight away (the tabs underneath refuse focus while it is up).
+        Modifier.fillMaxSize().tvOverlay().background(cs.background)
             .scrimClickable { },
         Alignment.Center
     ) {
@@ -1645,7 +2086,7 @@ fun WhoIsWatching(data: AppData, onDone: () -> Unit) {
             Spacer(Modifier.height(32.dp))
             FlowRow(
                 Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterHorizontally),
-                verticalArrangement = Arrangement.spacedBy(24.dp), maxItemsInEachRow = 3
+                verticalArrangement = Arrangement.spacedBy(24.dp), maxItemsInEachRow = if (FlixLayout.isTv) 6 else 3
             ) {
                 data.profiles.toList().forEach { pr ->
                     Column(
@@ -1743,22 +2184,16 @@ private fun SecurityPage(data: AppData, onBack: () -> Unit) {
             "Turn off lock", "Enter the current PIN", { data.checkPin(me.id, it) }, { dlg = null },
             { data.setProfilePin(me.id, null); dlg = null }
         )
-        "adult-age" -> FlixDialog({ dlg = null }) {
-            Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("Are you 18 or older?", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black)
-                Text(
-                    "18+ content may include nudity and mature themes. Turning this on only affects ${me.name}.",
-                    Modifier.padding(top = 8.dp, bottom = 18.dp), color = cs.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center
-                )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    BouncyButton("Not now", null, { dlg = null }, Modifier.weight(1f), filled = false)
-                    BouncyButton("I’m 18+", null, {
-                        if (me.locked) dlg = "adult-pin" else { data.updateAdultUnlocked(true); dlg = null }
-                    }, Modifier.weight(1f))
-                }
+        "adult-age" -> FlixDialog(
+            { dlg = null }, title = "Are you 18 or older?",
+            subtitle = "18+ titles can include nudity and mature themes. This only changes ${me.name}'s profile.",
+            actions = {
+                DialogButton("Not now", { dlg = null })
+                DialogButton("I'm 18 or older", {
+                    if (me.locked) dlg = "adult-pin" else { data.updateAdultUnlocked(true); dlg = null }
+                }, primary = true)
             }
-        }
+        )
         "adult-pin" -> PinEntryDialog(
             "Enter PIN", "Confirm it's you to unlock 18+", { data.checkPin(me.id, it) }, { dlg = null },
             { data.updateAdultUnlocked(true); dlg = null }

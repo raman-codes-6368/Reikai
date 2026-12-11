@@ -53,7 +53,8 @@ fun TrailerSurface(
     LaunchedEffect(videoId) { state = YouTubeTrailer.resolve(videoId) ?: false }
     when (val s = state) {
         is YouTubeTrailer.Source -> DirectTrailerSurface(s, muted, play, visible, modifier, onEnded, onFailed = { state = false }, onPlaying = onPlaying)
-        false -> WebTrailerSurface(videoId, muted, play, visible, modifier, onPlaying)
+        // TV boxes choke on a YouTube WebView behind the page: there the trailer is simply skipped.
+        false -> if (!FlixLayout.isTv) WebTrailerSurface(videoId, muted, play, visible, modifier, onPlaying)
         else -> {}
     }
 }
@@ -117,7 +118,8 @@ private fun DirectTrailerSurface(
     }
     LaunchedEffect(exo, firstFrame) {
         zoom = 1f
-        if (!firstFrame) return@LaunchedEffect
+        // Reading frames back from the TextureView is costly on TV hardware; the letterbox check is skipped there.
+        if (!firstFrame || FlixLayout.isTv) return@LaunchedEffect
         val tracker = Letterbox.Tracker()
         val sampler = Letterbox.Sampler()
         try {

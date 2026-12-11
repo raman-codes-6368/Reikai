@@ -39,30 +39,3 @@ import androidx.compose.ui.window.DialogProperties
 import com.raman.coverflix.data.AppData
 import com.raman.coverflix.data.Playlist
 
-/** Dialog with no fade: the card pops in on a bouncy spring. */
-@Composable
-fun FlixDialog(onDismiss: () -> Unit, content: @Composable () -> Unit) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        var shown by remember { mutableStateOf(false) }
-        LaunchedEffect(Unit) { shown = true }
-        val p by animateFloatAsState(if (shown) 1f else 0f, flixSpring(0.85f, 500f), label = "dialogPop")
-        Box(
-            Modifier.fillMaxSize().scrimClickable { onDismiss() },
-            contentAlignment = Alignment.Center
-        ) {
-            Box(
-                Modifier
-                    .graphicsLayer {
-                        val s = (0.72f + 0.28f * p).coerceAtLeast(0.01f)
-                        scaleX = s; scaleY = s
-                        translationY = (1f - p) * 40.dp.toPx()
-                    }
-                    .padding(20.dp).widthIn(max = 420.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                    .border(0.75.dp, CardBorderColor, RoundedCornerShape(24.dp))
-                    .scrimClickable { }
-            ) { content() }
-        }
-    }
-}

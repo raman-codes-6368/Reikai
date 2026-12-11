@@ -507,6 +507,14 @@ private fun WatchPage(
         runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
     val pad = 20.dp
+    val pageScope = rememberCoroutineScope()
+    var compact by remember { mutableStateOf(compactEpisodes(context)) }
+    val overview = t?.overview.orEmpty()
+    val genres = detail?.genres.orEmpty()
+    val hasEpisodes = isShow && eps != null && (eps.shown.isNotEmpty() || eps.loading || eps.tabs.isNotEmpty())
+    // Index of the "Episodes" header in the list below (title, actions, up next?, autoplay?, about?).
+    val episodesIndex = 2 + (if (nextEp != null) 1 else 0) + (if (isShow) 1 else 0) +
+        (if (overview.isNotBlank() || genres.isNotEmpty()) 1 else 0)
 
     LazyColumn(
         state = listState,
@@ -559,6 +567,10 @@ private fun WatchPage(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 WpAction(Ti.Maximize, "Full screen") { session.mode = WatchMode.FULL }
+                if (hasEpisodes) WpAction(Ti.LayoutGrid, "Episodes") {
+                    FlixHaptics.perform(view, Haptic.TICK)
+                    pageScope.launch { runCatching { listState.animateScrollToItem(episodesIndex) } }
+                }
                 if (canSwitch) WpAction(Ti.Server, "Sources") { ask("SOURCES") }
                 WpAction(Ti.Headphones, "Audio") { ask("AUDIO") }
                 WpAction(Ti.Captions, "Subtitles") { ask("SUBTITLES") }
@@ -603,8 +615,6 @@ private fun WatchPage(
         }
 
         // The story.
-        val overview = t?.overview.orEmpty()
-        val genres = detail?.genres.orEmpty()
         if (overview.isNotBlank() || genres.isNotEmpty()) item {
             var expanded by remember(t?.key) { mutableStateOf(false) }
             Column(
@@ -627,11 +637,17 @@ private fun WatchPage(
         }
 
         // Every episode of the show.
-        if (isShow && eps != null && (eps.shown.isNotEmpty() || eps.loading || eps.tabs.isNotEmpty())) {
+        if (hasEpisodes && eps != null) {
             item {
                 Row(Modifier.padding(start = pad, end = pad, top = 8.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     SectionHeader("Episodes", Modifier.padding(top = 22.dp, bottom = 12.dp))
                     if (eps.shown.isNotEmpty()) Text("  ${eps.shown.size}", Modifier.padding(top = 10.dp), color = cs.onSurfaceVariant, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.weight(1f))
+                    if (eps.shown.isNotEmpty()) FlixChip(
+                        if (compact) "List" else "Compact", compact,
+                        { compact = !compact; saveCompactEpisodes(context, compact); FlixHaptics.perform(view, Haptic.TICK) },
+                        Modifier.padding(top = 10.dp)
+                    )
                 }
             }
             if (eps.tabs.isNotEmpty()) item {
@@ -647,6 +663,18 @@ private fun WatchPage(
                     if (eps.loading) FlixSpinner(Modifier.size(30.dp), strokeWidth = 2.5.dp)
                     else Text("No episodes found", color = cs.onSurfaceVariant, fontSize = 14.sp)
                 }
+            } else if (compact) item {
+                // Numbered boxes; the one playing is filled with the accent colour.
+                val byNumber = eps.shown.filter { it.number > 0 }.distinctBy { it.number }
+                val current = byNumber.firstOrNull { c != null && it.request.id == c.videoId }?.number
+                if (byNumber.size == eps.shown.size) EpisodeGrid(
+                    byNumber.map { it.number }, current = current, box = 50.dp,
+                    modifier = Modifier.padding(horizontal = pad, vertical = 4.dp)
+                ) { n -> byNumber.firstOrNull { it.number == n }?.let { e -> if (n != current) play(e) } }
+                else EpisodeGrid(
+                    eps.shown.indices.map { it + 1 }, current = eps.shown.indexOfFirst { c != null && it.request.id == c.videoId }.takeIf { it >= 0 }?.plus(1),
+                    box = 50.dp, modifier = Modifier.padding(horizontal = pad, vertical = 4.dp)
+                ) { n -> eps.shown.getOrNull(n - 1)?.let { e -> if (c == null || e.request.id != c.videoId) play(e) } }
             } else items(eps.shown) { e ->
                 val now = c != null && e.request.id == c.videoId
                 WpEpisodeRow(e, now, t?.backdrop ?: t?.poster) { if (!now) play(e) }

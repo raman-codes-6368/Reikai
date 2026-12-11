@@ -160,7 +160,12 @@ object Addons {
                 val vid = e.str("id") ?: return@mapNotNull null
                 val s = e.optInt("season", e.optInt("seriesSeason", 0))
                 val n = e.optInt("episode", e.optInt("number", 0))
-                if (s <= 0 && n <= 0) null else Episode(vid, s, n, e.str("title") ?: e.str("name") ?: "Episode $n")
+                if (s <= 0 && n <= 0) null else Episode(
+                    vid, s, n, e.str("title") ?: e.str("name") ?: "Episode $n",
+                    still = e.str("thumbnail")?.takeIf { it.startsWith("http") },
+                    overview = e.str("overview") ?: e.str("description"),
+                    airDate = (e.str("released") ?: e.str("firstAired"))?.take(10)
+                )
             }
         } ?: emptyList()
         val imdb = (m.str("imdb_id") ?: id).takeIf { it.startsWith("tt") }

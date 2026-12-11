@@ -150,6 +150,13 @@ fun DetailScreen(
       } finally { loaded = true }
     }
     val imdb = detail?.imdbId ?: if (fromAddon && t.id.startsWith("tt")) t.id else null
+    LaunchedEffect(t.key, imdb, addonEpisodes.size, data.tmdbKey) {
+        val id = imdb ?: return@LaunchedEffect
+        if (fromAddon && t.kind == Kind.SERIES && addonEpisodes.any { it.still == null } && data.tmdbKey.isNotBlank()) {
+            val filled = Tmdb.fillEpisodes(data.tmdbKey, id, addonEpisodes)
+            if (filled !== addonEpisodes) addonEpisodes = filled
+        }
+    }
     LaunchedEffect(t.key, detail?.seasonCount, season, imdb) {
         if (!fromAddon && t.kind == Kind.SERIES && (detail?.seasonCount ?: 0) > 0 && data.tmdbKey.isNotBlank()) {
             tmdbEpisodes = runCatching { Tmdb.season(data.tmdbKey, t.id, season, imdb) }.getOrDefault(emptyList())
@@ -277,6 +284,27 @@ fun DetailScreen(
     } else if (trackerNext != null) Cta("Continue · EP ${trackerNext.second.number}", Ti.Play) {
         playSeasonEpisode(trackerNext.first, trackerNext.second)
     } else Cta(if (resolving) "Loading…" else if (t.kind == Kind.FREE) "Watch free" else "Play", Ti.Play) { play() }
+
+    // What the Play / Resume button would start, worked out the same way as the button itself. Its sources are searched in
+    // the background as soon as it is known, so tapping Play finds them already there (see AppData.prefetchForDetail).
+    val ctaReq: StreamReq? = when {
+        t.kind == Kind.FREE -> null
+        progress != null ->
+            if (if (isAnime) canAnimeStream else canStream)
+                StreamReq(streamType, progress.videoId, progress.label, progress.episode, progress.title.takeIf { useSeasons })
+            else null
+        trackerNext != null -> trackerNext.second.takeIf { canStreamId(it.videoId) }
+            ?.let { ep -> StreamReq("anime", ep.videoId, t.name, ep.number, trackerNext.first.toTitle()) }
+        useSeasons -> animeSeasons.selected?.let { e ->
+            animeSeasons.episodesOf(e.id).firstOrNull { !it.unaired }?.takeIf { canStreamId(it.videoId) }
+                ?.let { ep -> StreamReq("anime", ep.videoId, t.name, ep.number, e.toTitle()) }
+        }
+        isAnime && !canAnimeStream -> null
+        !isAnime && !canStream -> null
+        isAnime || isSeries -> episodes.firstOrNull { it.videoId.isNotBlank() }?.let { StreamReq(streamType, it.videoId, t.name, listEpisode(it)) }
+        else -> imdb?.let { StreamReq(streamType, it, t.name) }
+    }
+    LaunchedEffect(ctaReq?.type, ctaReq?.id, ctaReq?.episode) { ctaReq?.let { data.prefetchFor(it, t) } }
 
     // Opened from a "Continue watching" card: start playing by itself once the episode to resume is known.
     val resumeReadyNow = progress != null || t.kind == Kind.FREE || trackerNext != null ||
@@ -419,7 +447,7 @@ fun DetailScreen(
                     if (entry != null) "On your list: ${entry.status.label}" else "Add to AniList / MyAnimeList",
                     Ti.ListCheck, entry != null
                 ) { data.trackTarget = t } else null
-                DetailActionRow(cta.label, cta.icon, { downloading = false; cta.onClick() }, listOfNotNull(trackAction, watchAction), Modifier.padding(top = 6.dp))
+                DetailActionRow(cta.label, cta.icon, { downloading = false; cta.onClick() }, listOfNotNull(trackAction, watchAction), Modifier.padding(top = 6.dp).tvInitialFocus())
                 if (entry != null) {
                     var bumping by remember { mutableStateOf(false) }
                     val canBump = entry.status != ListStatus.COMPLETED && entry.status != ListStatus.DROPPED &&
@@ -540,41 +568,17 @@ fun DetailScreen(
                     var compact by remember { mutableStateOf(compactEpisodes(ctx)) }
                     FlixChip(if (compact) "List view" else "Compact view", compact, { compact = !compact; saveCompactEpisodes(ctx, compact) }, Modifier.padding(top = 10.dp))
                     if (compact) EpisodeGrid(episodes.map { it.number }) { n ->
-                        val e = episodes.first { it.number == n }
+                        val e = episodes.firstOrNull { it.number == n } ?: return@EpisodeGrid
                         if (if (isAnime) !canAnimeStream else !canStream) noSources = true
                         else if (e.videoId.isBlank()) Toast.makeText(ctx, "No IMDb id for this series", Toast.LENGTH_SHORT).show()
                         else streamReq = StreamReq(streamType, e.videoId, "${t.name} · S${e.season}E${e.number}", listEpisode(e))
                     }
-                    else Column(Modifier.padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    else Column(Modifier.padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         episodes.forEach { e ->
-                            Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(cs.surfaceContainer.copy(alpha = 0.6f))
-                                    .border(0.75.dp, CardBorderColor.copy(alpha = 0.08f), RoundedCornerShape(20.dp))
-                                    .bounceClick(Haptic.CLICK) {
-                                        if (if (isAnime) !canAnimeStream else !canStream) noSources = true
-                                        else if (e.videoId.isBlank()) Toast.makeText(ctx, "No IMDb id for this series", Toast.LENGTH_SHORT).show()
-                                        else streamReq = StreamReq(streamType, e.videoId, "${t.name} · S${e.season}E${e.number}", listEpisode(e))
-                                    }
-                                    .padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Box(
-                                    Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(cs.onSurface.copy(alpha = 0.08f)),
-                                    Alignment.Center
-                                ) {
-                                    Text("${e.number}", color = cs.onSurface, fontWeight = FontWeight.SemiBold)
-                                }
-                                Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                    Text(e.title, maxLines = 2, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.SemiBold)
-                                    Text(
-                                        "Season ${e.season} • Episode ${e.number}", color = cs.onSurfaceVariant,
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
-                                }
-                                Box(
-                                    Modifier.size(38.dp).clip(RoundedCornerShape(50)).background(cs.onSurface.copy(alpha = 0.1f)),
-                                    Alignment.Center
-                                ) { Icon(Ti.Play, null, Modifier.size(20.dp), tint = cs.onSurface) }
+                            SeriesEpisodeRow(e, t.backdrop ?: t.poster) {
+                                if (if (isAnime) !canAnimeStream else !canStream) noSources = true
+                                else if (e.videoId.isBlank()) Toast.makeText(ctx, "No IMDb id for this series", Toast.LENGTH_SHORT).show()
+                                else streamReq = StreamReq(streamType, e.videoId, "${t.name} · S${e.season}E${e.number}", listEpisode(e))
                             }
                         }
                     }
@@ -663,7 +667,7 @@ fun DetailScreen(
                 detail?.relations?.takeIf { it.isNotEmpty() }?.let { rel ->
                     SectionHeader("Relations", Modifier.padding(top = 30.dp, bottom = 12.dp))
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        items(rel, key = { it.second.id }) { (label, title) ->
+                        items(rel.distinctBy { it.second.key }, key = { it.second.key }) { (label, title) ->
                             Column(Modifier.width(112.dp).bounceClick { onOpen(title) }) {
                                 AsyncImage(
                                     title.poster, title.name,
@@ -785,21 +789,15 @@ fun DetailScreen(
 
 @Composable
 private fun NoSourcesDialog(onClose: () -> Unit, onSources: () -> Unit) {
-    val cs = MaterialTheme.colorScheme
-    FlixDialog(onClose) {
-        Column(Modifier.padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.size(56.dp).clip(RoundedCornerShape(20.dp)).background(cs.primaryContainer), Alignment.Center) {
-                Icon(Ti.Puzzle, null, Modifier.size(28.dp), tint = cs.onPrimaryContainer)
-            }
-            Text("No sources installed", Modifier.padding(top = 16.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Text(
-                "Add a Stremio / Nuvio addon or install CloudStream plugins in Settings → Sources to play this title.",
-                Modifier.padding(top = 8.dp), color = cs.onSurfaceVariant, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium
-            )
-            BouncyButton("Open Sources", Ti.Puzzle, onSources, Modifier.fillMaxWidth().padding(top = 20.dp), vPad = 16.dp)
-            BouncyButton("Not now", null, onClose, Modifier.fillMaxWidth().padding(top = 8.dp), filled = false)
+    FlixDialog(
+        onClose,
+        title = "No sources yet",
+        subtitle = "Add a Stremio or Nuvio addon, or install CloudStream plugins, to play this title.",
+        actions = {
+            DialogButton("Not now", onClose)
+            DialogButton("Add sources", onSources, primary = true)
         }
-    }
+    )
 }
 
 /** [title] overrides the page's title when the episode belongs to another entry (an anime season). */

@@ -23,6 +23,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         current = java.lang.ref.WeakReference(this)
+        com.raman.coverflix.data.CrashGuard.activity = java.lang.ref.WeakReference(this)
     }
 
     override fun onPause() {
@@ -32,6 +33,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Before anything else: one failed request / plugin / frame must never close the app.
+        com.raman.coverflix.data.CrashGuard.install(applicationContext)
+        com.raman.coverflix.data.CrashGuard.activity = java.lang.ref.WeakReference(this)
         // Load the user's appearance settings before the first frame. Bar icon colours follow the theme (see CoverFlixTheme).
         FlixUiPrefs.init(applicationContext)
         // Mobile / TV layout: the saved choice + device detection (also notes a launch from the TV home screen).
@@ -59,6 +63,17 @@ class MainActivity : ComponentActivity() {
     override fun onStop() {
         TrackerSignals.stoppedAt = System.currentTimeMillis()
         super.onStop()
+    }
+
+    // TV: a remote press while nothing holds focus (the focused item just went away) is handed to the top screen
+    // instead of being lost, so the app never looks frozen to the remote.
+    override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        if (event.action == android.view.KeyEvent.ACTION_DOWN && com.raman.coverflix.ui.FlixLayout.isTv &&
+            com.raman.coverflix.ui.isRemoteNavKey(event.keyCode) && !com.raman.coverflix.ui.TvFocus.hasFocus
+        ) {
+            if (com.raman.coverflix.ui.TvFocus.rescue()) return true
+        }
+        return super.dispatchKeyEvent(event)
     }
 
     // Pressing Home / switching apps while a video plays shrinks it into a floating window (if enabled in Settings → Player).

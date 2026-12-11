@@ -282,7 +282,7 @@ fun PosterGrid(
         modifier = Modifier.fillMaxSize().blurSource(LocalHaze.current)
     ) {
         if (header != null) item(span = { GridItemSpan(maxLineSpan) }) { header() }
-        items(titles, key = { it.key }) { t ->
+        items(titles.distinctBy { it.key }, key = { it.key }) { t ->
             PosterCard(
                 t, onClick = { onOpen(t) }, width = 120.dp,
                 saved = data?.isWatched(t) == true,

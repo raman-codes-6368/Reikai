@@ -332,59 +332,24 @@ fun ReikaiUpdateDialog(info: UpdateInfo, onDismiss: () -> Unit) {
         }
     }
 
-    FlixDialog(::close) {
-        Column(Modifier.padding(22.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier.size(44.dp).clip(RoundedCornerShape(16.dp)).background(cs.primary.copy(alpha = 0.14f)),
-                    Alignment.Center
-                ) { Icon(painterResource(R.drawable.ic_updates), null, Modifier.size(24.dp), tint = cs.primary) }
-                Column(Modifier.padding(start = 14.dp)) {
-                    Text("Update available", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text(
-                        "v${UpdateChecker.installedVersion(context)}  →  v${info.versionName}" +
-                            if (info.apkSize > 0) "  ·  ${formatSize(info.apkSize)}" else "",
-                        color = cs.mutedText, style = MaterialTheme.typography.labelMedium
-                    )
-                }
-            }
-
-            val notes = remember(info.notes) { plainNotes(info.notes) }
-            if (notes.isNotBlank()) {
-                Text("What's new", Modifier.padding(top = 16.dp, bottom = 6.dp), color = cs.primary,
-                    style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                Box(
-                    Modifier.fillMaxWidth().heightIn(max = 190.dp).clip(RoundedCornerShape(16.dp))
-                        .background(cs.surfaceContainerHighest.copy(alpha = 0.6f))
-                        .verticalScroll(rememberScrollState()).padding(14.dp)
-                ) { Text(notes, color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium) }
-            }
-
-            val s = state
-            if (s is DownloadState.Running) {
-                Spacer(Modifier.height(16.dp))
-                LinearWavyProgressIndicator(
-                    progress = { s.fraction }, modifier = Modifier.fillMaxWidth(),
-                    color = cs.primary, trackColor = cs.primary.copy(alpha = 0.18f)
-                )
-                Text(
-                    if (s.total > 0) "${formatSize(s.downloaded)} of ${formatSize(s.total)}" else "Starting download…",
-                    Modifier.padding(top = 6.dp), color = cs.mutedText, style = MaterialTheme.typography.labelMedium
-                )
-            } else if (s is DownloadState.Error) {
-                Text(s.reason, Modifier.padding(top = 12.dp), color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-            }
-
-            val hasApk = info.apkUrl != null
-            val primaryText = when {
-                !hasApk -> "View release"
-                s is DownloadState.Running -> "Downloading…"
-                s is DownloadState.Done || waitingForPermission -> "Install"
-                s is DownloadState.Error -> "Try again"
-                else -> "Download & install"
-            }
-            BouncyButton(
-                primaryText, null,
+    val s = state
+    val hasApk = info.apkUrl != null
+    val primaryText = when {
+        !hasApk -> "View release"
+        s is DownloadState.Running -> "Downloading…"
+        s is DownloadState.Done || waitingForPermission -> "Install"
+        s is DownloadState.Error -> "Try again"
+        else -> "Update"
+    }
+    val size = if (info.apkSize > 0) " (${formatSize(info.apkSize)})" else ""
+    FlixDialog(
+        ::close,
+        title = "Reikai ${info.versionName} is out",
+        subtitle = "You have ${UpdateChecker.installedVersion(context)}. The update downloads$size and installs over this version, keeping your library.",
+        actions = {
+            DialogButton("Later", ::close)
+            DialogButton(
+                primaryText,
                 onClick = {
                     when {
                         s is DownloadState.Running -> Unit
@@ -399,25 +364,39 @@ fun ReikaiUpdateDialog(info: UpdateInfo, onDismiss: () -> Unit) {
                         }
                     }
                 },
-                modifier = Modifier.padding(top = 18.dp).fillMaxWidth()
+                primary = true, enabled = s !is DownloadState.Running
             )
-            Row(Modifier.padding(top = 10.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                BouncyButton("Later", null, onClick = ::close, modifier = Modifier.weight(1f), filled = false, vPad = 12.dp)
-                BouncyButton(
-                    "Skip version", null,
-                    onClick = {
-                        if (s !is DownloadState.Running) { UpdatePrefs.setSkipped(context, info.versionName); onDismiss() }
-                    },
-                    modifier = Modifier.weight(1f), filled = false, vPad = 12.dp
-                )
-            }
-            if (hasApk) Text(
-                "Prefer the browser? Open the release page instead.",
-                Modifier.padding(top = 8.dp).clip(RoundedCornerShape(8.dp))
-                    .clickable { UpdateInstaller.openReleasePage(context, info.pageUrl) }
-                    .padding(vertical = 6.dp, horizontal = 4.dp),
-                color = cs.primary, style = MaterialTheme.typography.labelSmall
+        }
+    ) {
+        val notes = remember(info.notes) { plainNotes(info.notes) }
+        if (notes.isNotBlank()) {
+            DialogSection("What's new", first = true)
+            Box(
+                Modifier.fillMaxWidth().heightIn(max = 200.dp).clip(RoundedCornerShape(16.dp))
+                    .background(cs.surfaceContainerHighest)
+                    .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 14.dp)
+            ) { Text(notes, color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium) }
+        }
+
+        if (s is DownloadState.Running) {
+            Spacer(Modifier.height(DialogGap))
+            LinearWavyProgressIndicator(
+                progress = { s.fraction }, modifier = Modifier.fillMaxWidth(),
+                color = cs.primary, trackColor = cs.primary.copy(alpha = 0.18f)
             )
+            Text(
+                if (s.total > 0) "${formatSize(s.downloaded)} of ${formatSize(s.total)}" else "Starting download…",
+                Modifier.padding(top = 8.dp), color = cs.mutedText, style = MaterialTheme.typography.labelMedium
+            )
+        } else if (s is DownloadState.Error) {
+            Text(s.reason, Modifier.padding(top = 12.dp), color = cs.error, style = MaterialTheme.typography.bodySmall)
+        }
+
+        Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+            DialogLink("Skip this version", {
+                if (s !is DownloadState.Running) { UpdatePrefs.setSkipped(context, info.versionName); onDismiss() }
+            })
+            if (hasApk) DialogLink("Open release page", { UpdateInstaller.openReleasePage(context, info.pageUrl) })
         }
     }
 }

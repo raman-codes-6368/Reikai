@@ -211,7 +211,7 @@ fun AnimeSeasonsSection(
 
     if (s.chain.size > 1) {
         LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(s.chain, key = { it.id }) { season ->
+            items(s.chain.distinctBy { it.id }, key = { it.id }) { season ->
                 SeasonChip(
                     label = s.labelOf(season.id) ?: season.displayName,
                     sub = season.year?.let { if (season.isUpcoming) "$it · Upcoming" else "$it" },
@@ -245,7 +245,7 @@ fun AnimeSeasonsSection(
 
     when {
         compact && shown.isNotEmpty() -> EpisodeGrid(shown.map { it.number }, dimmed = shown.filter { it.unaired }.map { it.number }.toSet()) { n ->
-            val ep = shown.first { it.number == n }
+            val ep = shown.firstOrNull { it.number == n } ?: return@EpisodeGrid
             if (ep.unaired) Toast.makeText(ctx, "Episode $n hasn't aired yet", Toast.LENGTH_SHORT).show() else onEpisode(entry, ep)
         }
         s.isLoading(entry.id) -> Loading()

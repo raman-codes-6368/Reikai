@@ -9,6 +9,8 @@
 [![Latest release](https://img.shields.io/github/v/release/raman-codes-6368/Reikai?style=for-the-badge)](https://github.com/raman-codes-6368/Reikai/releases/latest)
 ![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white)
 ![Android TV](https://img.shields.io/badge/Android%20TV-supported-3DDC84?style=for-the-badge&logo=androidtv&logoColor=white)
+![Nuvio plugins](https://img.shields.io/badge/Nuvio-plugins-7C4DFF?style=for-the-badge)
+![Aniyomi extensions](https://img.shields.io/badge/Aniyomi-extensions-E53935?style=for-the-badge)
 ![Free](https://img.shields.io/badge/Price-Free-brightgreen?style=for-the-badge)
 
 </div>
@@ -31,9 +33,32 @@
 
 ## What is Reikai?
 
-Reikai is a free, ad-free streaming app for Android. Browse movies, series, anime and live TV channels, press **Play**, and Reikai finds a working stream for you from the sources you add.
+Reikai is a free, ad-free streaming app for Android phones, tablets and Android TV. Browse movies, series, anime and live TV channels, press **Play**, and Reikai finds a working stream for you from the sources you add: Stremio addons, CloudStream repositories, Nuvio plugins and Aniyomi extensions.
 
-Reikai **does not host, store or upload any media**. It is a player and a catalog browser. Streams come from the addons and CloudStream repositories that you install yourself.
+Reikai **does not host, store or upload any media**. It is a player and a catalog browser. Streams come from the addons, plugins and extensions that you install yourself.
+
+## What's new in v0.1.5
+
+**Smooth on Android TV**
+- **No more freezing on TV.** The remote always has something to control: every screen takes focus as soon as it opens, and if the selected item disappears (a row reloads, a page closes, the hero changes), the next button press goes straight to the screen you're on.
+- **Faster on TV hardware.** Screens hidden under another page or the full-screen player are no longer drawn, heavy blur effects are skipped, and video uses the TV's hardware video layer for smooth 1080p and 4K playback.
+- **Self-recovery.** If something goes wrong in the background, Reikai reloads the screen instead of getting stuck.
+
+**A TV layout that feels like a TV app**
+- **Hero carousel for the remote**: ◀ ▶ moves between the hero buttons and, past the last one, to the next or previous title. It pauses while you're on it, and anime heroes use wide backdrops on TV.
+- **Better starting points**: tabs open on the hero's main button, and details pages open with **Play** already selected.
+- **Google TV-style side menu**: Back moves to the menu first, the menu opens on the current tab, and ▶ takes you back to the exact card you were on.
+- **Cleaner layout**: overscan-safe margins, a button bar sized for a 16:9 screen, centred settings pages, a centred first-start tutorial and up to 6 profiles per row in "Who's watching?".
+- **Clearer focus ring** that stays visible on white buttons and bright posters.
+
+**Nuvio plugins and Aniyomi extensions**
+- **Nuvio plugin repositories**: add a Nuvio `manifest.json` or a GitHub / Codeberg repo link, install the scrapers you want and they're searched on every Play. Scrapers run in a QuickJS sandbox.
+- **Aniyomi extension repositories**: add an anime extension repo (`index.min.json`, `aniyomi://add-repo?url=…` or `user/repo`), install extensions and their sources are searched on every Play. Supports extension-lib 12 to 16.
+
+**Improved UI**
+- Refined spacing, layout and focus states across the app on phones, tablets and TVs.
+
+---
 
 ## Features
 
@@ -45,9 +70,13 @@ Reikai **does not host, store or upload any media**. It is a player and a catalo
 - **Search**: one search across movies, series, anime and channels, with history and filters.
 - **Airing details**: anime seasons show when the next episode airs (day and local time), an airing schedule lists what releases today and through the week, and optional notifications tell you when new episodes are out.
 
+**Sources**
+- **Stremio addons**: add addon links in Settings → Sources.
+- **CloudStream repositories**: install CloudStream plugins for extra sources (see below).
+- **Nuvio plugin repositories**: JavaScript scrapers from Nuvio repos, run in a QuickJS sandbox.
+- **Aniyomi extension repositories**: anime extensions (extension-lib 12 to 16) from any Aniyomi repo.
+
 **Watch**
-- **Nuvio plugin repositories**: add a Nuvio `manifest.json` (or GitHub / Codeberg repo link) in Settings → Sources, install the JavaScript scrapers you want and they are searched on every Play. Scrapers run in a QuickJS sandbox.
-- **Aniyomi extension repositories**: add an anime extension repo (`index.min.json`, `aniyomi://add-repo?url=…` or `user/repo`), install extensions and their sources are searched on every Play. Supports extension-lib 12 to 16.
 - **Choose audio first**: pick a language (or Subbed / Dubbed for anime) before streams are searched. Matching relies on how each source labels its streams.
 - **Auto-resolve**: asks every source at once, checks the best links and starts the one that works.
 - **Smart failover**: if a stream dies or stalls, playback moves to the next best one at the same position.
@@ -70,10 +99,11 @@ Reikai **does not host, store or upload any media**. It is a player and a catalo
 - Customisable navigation bar, card style and text size.
 
 **Android TV**
-- Runs on Android TV and Google TV and appears on the TV home screen.
-- Ten-foot layout: a side menu instead of the bottom bar, focus rings and lift on every card and button, shorter hero banner.
+- Runs smoothly on Android TV and Google TV and appears on the TV home screen.
+- Ten-foot layout: a side menu instead of the bottom bar, focus rings and lift on every card and button, a shorter hero banner and overscan-safe margins.
+- Remote-friendly navigation: the hero carousel works with ◀ ▶, details pages open on **Play**, and Back returns to the side menu before exiting.
 - Remote controls in the player: left / right to seek, OK to play or pause, up / down to show controls, Back hides the controls first. Media keys work too (play/pause, fast-forward, rewind, next and previous episode).
-- Videos open straight into full screen on TV.
+- Videos open straight into full screen on TV and play through the TV's hardware video layer.
 
 **Layout**
 - On the first start Reikai asks whether to use the **Mobile** or **TV** layout, with the detected one already marked.
@@ -85,7 +115,9 @@ Reikai **does not host, store or upload any media**. It is a player and a catalo
 
 ---
 
-## What's new in v0.1.4
+## Previous releases
+
+### v0.1.4
 
 - **Android TV support**: TV home screen banner, side-menu navigation, D-pad focus everywhere and remote controls in the player.
 - **Mobile / TV layout picker** on first start, with auto-detection, plus a Layout setting to switch at any time.
@@ -93,7 +125,7 @@ Reikai **does not host, store or upload any media**. It is a player and a catalo
 - **Airing details**: next-episode air date and time on anime seasons, a weekly airing schedule and new-episode notifications.
 - TV fixes: trailers and the video surface no longer trap the remote, hidden screens can't take focus, and picture-in-picture is skipped on TVs that don't support it.
 
-## v0.1.3
+### v0.1.3
 
 - Choose the audio language before playing; anime offers Subbed or Dubbed.
 - Playback position is kept when the app moves to another stream.
@@ -101,9 +133,11 @@ Reikai **does not host, store or upload any media**. It is a player and a catalo
 
 ---
 
-## Add the CloudStream repository
+## Add sources
 
-Reikai can use CloudStream plugins for extra sources. To add a repository:
+All sources are added in **Profile → Settings → Sources**. Repositories, plugins and extensions are made by third parties. Reikai is not affiliated with them and is not responsible for their content.
+
+### CloudStream repository
 
 1. Copy this repository link:
 
@@ -116,9 +150,19 @@ Reikai can use CloudStream plugins for extra sources. To add a repository:
 4. Open the repository and tap **Install** (or **Install shown plugins**).
 5. Press Play on any title. Reikai now searches your installed CloudStream sources too.
 
-You can also add Stremio or Nuvio addons from the same Sources page.
+### Nuvio plugins
 
-> Repositories and plugins are made by third parties. Reikai is not affiliated with them and is not responsible for their content.
+1. In **Sources**, add a Nuvio repository: paste its `manifest.json` link or a GitHub / Codeberg repo link.
+2. Open the repository and install the scrapers you want.
+3. Press Play. Your Nuvio scrapers are searched alongside your other sources.
+
+### Aniyomi extensions
+
+1. In **Sources**, add an Aniyomi extension repository: an `index.min.json` link, an `aniyomi://add-repo?url=…` link or `user/repo`.
+2. Open the repository and install the extensions you want.
+3. Press Play on any anime. The installed extensions' sources are searched too.
+
+You can also add Stremio addons from the same Sources page.
 
 ---
 

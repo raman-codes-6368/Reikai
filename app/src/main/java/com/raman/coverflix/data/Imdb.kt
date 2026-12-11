@@ -26,7 +26,7 @@ object Imdb {
     private val cache = ConcurrentHashMap<String, Double>()
     private val inFlight = ConcurrentHashMap<String, Deferred<Double?>>()
     /** Lookups outlive the card that asked (scrolling away doesn't waste a finished request). */
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CrashGuard.handler)
     private val gate = Semaphore(6)
     private var disk: SharedPreferences? = null
 

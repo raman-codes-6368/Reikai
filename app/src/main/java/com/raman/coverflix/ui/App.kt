@@ -21,6 +21,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.foundation.focusGroup
+import androidx.compose.runtime.derivedStateOf
 import com.raman.coverflix.data.Channel
 import com.raman.coverflix.data.LiveSource
 import com.raman.coverflix.data.MediaCollection
@@ -60,7 +64,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.border
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Row
@@ -270,7 +273,7 @@ fun CoverFlixApp() {
     LaunchedEffect(picking, onboarding, booting) {
         if (!picking && !onboarding && !booting) {
             delay(1_200)
-            activity?.let { ReleaseNotifier.askPermissionOnce(it) }
+            runCatching { activity?.let { ReleaseNotifier.askPermissionOnce(it) } }
         }
     }
 
@@ -294,7 +297,7 @@ fun CoverFlixApp() {
     }
     LaunchedEffect(started) {
         delay(2_500)
-        data.autoSync(force = started <= 1)
+        runCatching { data.autoSync(force = started <= 1) }
     }
     // Changes made offline (e.g. episodes watched on a plane) are written as soon as connectivity returns.
     DisposableEffect(Unit) {
@@ -311,7 +314,7 @@ fun CoverFlixApp() {
     var pendingUpdate by remember { mutableStateOf<UpdateInfo?>(null) }
     LaunchedEffect(Unit) {
         delay(3_000)
-        UpdateChecker.autoCheck(ctx.applicationContext)?.let { pendingUpdate = it }
+        runCatching { UpdateChecker.autoCheck(ctx.applicationContext) }.getOrNull()?.let { pendingUpdate = it }
     }
 
     CompositionLocalProvider(
@@ -320,8 +323,15 @@ fun CoverFlixApp() {
         // TV: every plain clickable shows the white focus ring instead of a ripple nobody can see from the couch.
         LocalIndication provides (if (tv) FocusRing else LocalIndication.current)
     ) {
-        Box(Modifier.fillMaxSize().background(bg)) {
-            Box(Modifier.fillMaxSize().nestedScroll(scrollConn)) {
+        // Screens fully hidden under an opaque page (a details page, the full-screen player) are skipped when drawing:
+        // a TV box then renders one screen per frame instead of two or three stacked heavy ones.
+        val stackCovers by remember { derivedStateOf { stack.any { !it.closing && it.p.value > 0.999f } } }
+        val playerCovers = watch?.mode == WatchMode.FULL
+        Box(Modifier.fillMaxSize().background(bg).onFocusChanged { TvFocus.hasFocus = it.hasFocus }) {
+            Box(
+                Modifier.fillMaxSize().nestedScroll(scrollConn)
+                    .graphicsLayer { alpha = if (stackCovers || playerCovers) 0f else 1f }
+            ) {
                 TabsHost(
                     data, tab, { tab = it }, active = top == null && !watchCovers && !picking && !onboarding && !booting && !askLayout,
                     onOpen = open,
@@ -338,9 +348,13 @@ fun CoverFlixApp() {
                     barHidden = barHidden
                 )
             }
-            stack.toList().forEach { e ->
+            val shown = stack.toList()
+            shown.forEachIndexed { idx, e ->
                 key(e) {
-                    NavLayer(e, active = e === top && !watchCovers && !askLayout, bg = bg, onRemove = { stack.remove(e) }) {
+                    NavLayer(
+                        e, active = e === top && !watchCovers && !askLayout, bg = bg, onRemove = { stack.remove(e) },
+                        hidden = { playerCovers || shown.subList(idx + 1, shown.size).any { !it.closing && it.p.value > 0.999f } }
+                    ) {
                         when (val r = e.route) {
                             Route.Tabs -> Unit
                             Route.Appearance -> TabTheme(3) { AppearanceScreen(onBack = { pop() }) }
@@ -399,7 +413,12 @@ fun CoverFlixApp() {
 
 /** Slide-and-fade entrance / exit for one screen above the tabs: a single cheap transform, no re-composition. */
 @Composable
-private fun NavLayer(e: NavEntry, active: Boolean, bg: Color, onRemove: () -> Unit, content: @Composable () -> Unit) {
+private fun NavLayer(
+    e: NavEntry, active: Boolean, bg: Color, onRemove: () -> Unit, hidden: () -> Boolean = { false },
+    content: @Composable () -> Unit
+) {
+    val hiddenNow = androidx.compose.runtime.rememberUpdatedState(hidden)
+    val covered by remember { derivedStateOf { hiddenNow.value() } }
     LaunchedEffect(e.closing) {
         val spec: AnimationSpec<Float> = spring(0.9f, if (e.closing) 600f else 450f)
         if (e.closing) { e.p.animateTo(0f, spec); onRemove() } else e.p.animateTo(1f, spec)
@@ -409,7 +428,7 @@ private fun NavLayer(e: NavEntry, active: Boolean, bg: Color, onRemove: () -> Un
             .graphicsLayer {
                 val v = e.p.value
                 translationX = (1f - v) * size.width * 0.14f
-                alpha = v
+                alpha = if (covered) 0f else v
                 compositingStrategy = CompositingStrategy.ModulateAlpha
             }
             .background(bg)
@@ -442,10 +461,22 @@ private fun TabsHost(
 
     val haze = LocalHaze.current
     val tv = FlixLayout.isTv
+    // TV: one requester per rail item, so Back (and entering the rail) lands on the current tab.
+    val railFocus = remember { List(tabs.size) { androidx.compose.ui.focus.FocusRequester() } }
+    var contentFocused by remember { mutableStateOf(false) }
+    // TV: Back from inside a tab first moves to the side menu, like Google TV; from the menu it exits as usual.
+    BackHandler(enabled = tv && active && contentFocused) { runCatching { railFocus[tab].requestFocus() } }
     Box(Modifier.fillMaxSize().tvLayer(active)) {
       Box(
           Modifier.fillMaxSize().padding(start = if (tv) TvRailWidth else 0.dp)
-              .then(if (haze != null) Modifier.hazeSource(haze) else Modifier)
+              // The blur source re-records the whole page every frame; TV has no glass bar to feed, so it is skipped.
+              .then(if (haze != null && !tv) Modifier.hazeSource(haze) else Modifier)
+              .then(
+                  if (tv) Modifier.onFocusChanged { contentFocused = it.hasFocus }
+                      // Right from the menu returns to the card that was focused before, not the nearest one.
+                      .focusGroup().focusRestorer()
+                  else Modifier
+              )
       ) {
         // Every visited tab stays composed (scroll, carousels and loaded rows survive),
         // but only the selected one is measured and placed. Switching is instant: no cross-fade, no re-measure of
@@ -479,7 +510,7 @@ private fun TabsHost(
       }
         TabTheme(tab) {
             if (tv) {
-                FlixSideRail(tab, onTab, data.activeProfile, Modifier.align(Alignment.CenterStart).zIndex(3f))
+                FlixSideRail(tab, onTab, data.activeProfile, railFocus, Modifier.align(Alignment.CenterStart).zIndex(3f))
             } else {
                 ProgressiveBlurEdge(top = false, height = 150.dp, modifier = Modifier.align(Alignment.BottomCenter).zIndex(2f))
                 FlixBottomBar(tab, onTab, data.activeProfile, barHidden, Modifier.align(Alignment.BottomCenter).zIndex(3f))
@@ -598,7 +629,10 @@ private val TvRailExpanded = 236.dp
  * Focused item = solid white pill with dark content; the current tab keeps an accent tint. OK / click switches tab.
  */
 @Composable
-private fun FlixSideRail(selected: Int, onSelect: (Int) -> Unit, profile: com.raman.coverflix.data.UserProfile, modifier: Modifier = Modifier) {
+private fun FlixSideRail(
+    selected: Int, onSelect: (Int) -> Unit, profile: com.raman.coverflix.data.UserProfile,
+    itemFocus: List<androidx.compose.ui.focus.FocusRequester>, modifier: Modifier = Modifier
+) {
     val cs = MaterialTheme.colorScheme
     var railFocused by remember { mutableStateOf(false) }
     val w by animateDpAsState(if (railFocused) TvRailExpanded else TvRailWidth, spring(dampingRatio = 1f, stiffness = 520f), label = "railWidth")
@@ -615,7 +649,9 @@ private fun FlixSideRail(selected: Int, onSelect: (Int) -> Unit, profile: com.ra
             .onFocusChanged { railFocused = it.hasFocus }
     ) {
         Column(
-            Modifier.fillMaxHeight().padding(horizontal = 16.dp, vertical = 28.dp),
+            Modifier.fillMaxHeight().padding(horizontal = 16.dp, vertical = 28.dp)
+                // Entering the menu lands on the current tab first time, then on wherever it was left.
+                .focusGroup().focusRestorer(itemFocus[selected]),
             verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)
         ) {
             tabs.forEachIndexed { i, tab ->
@@ -629,6 +665,7 @@ private fun FlixSideRail(selected: Int, onSelect: (Int) -> Unit, profile: com.ra
                 val fg = when { focused -> Color.Black; sel -> cs.primary; else -> Color.White.copy(alpha = 0.62f) }
                 Row(
                     Modifier.height(48.dp).then(if (railFocused) Modifier.fillMaxWidth() else Modifier.width(48.dp))
+                        .focusRequester(itemFocus[i])
                         .clip(RoundedCornerShape(50)).background(bgc)
                         .semantics { role = Role.Tab; this.selected = sel }
                         .clickable(interactionSource = src, indication = null) { if (!sel) onSelect(i) }

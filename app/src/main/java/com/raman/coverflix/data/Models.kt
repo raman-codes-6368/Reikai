@@ -97,7 +97,16 @@ data class Video(val name: String, val ytId: String, val type: String = "Trailer
     val url: String get() = "https://www.youtube.com/watch?v=$ytId"
 }
 
-data class Episode(val videoId: String, val season: Int, val number: Int, val title: String)
+data class Episode(
+    val videoId: String, val season: Int, val number: Int, val title: String,
+    /** Episode still (16:9) when the catalogue has one. */
+    val still: String? = null,
+    val overview: String? = null,
+    /** ISO date (yyyy-MM-dd) when known. */
+    val airDate: String? = null,
+    /** Minutes, 0 = unknown. */
+    val runtime: Int = 0
+)
 
 /**
  * One playable result from an addon. [headers] are request headers the addon asks us to send (Stremio proxyHeaders);

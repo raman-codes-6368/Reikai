@@ -51,11 +51,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.material3.Icon
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.runtime.getValue
 import com.raman.coverflix.data.ListStatus
 
 /**
@@ -145,7 +142,7 @@ fun CollectionScreen(c: MediaCollection, data: AppData, onBack: () -> Unit, onOp
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
                 modifier = Modifier.fillMaxSize()
             ) {
-                items(pager.items, key = { it.key }) { t ->
+                items(pager.items.distinctBy { it.key }, key = { it.key }) { t ->
                     PosterCard(
                         t, onClick = { onOpen(t) }, width = 112.dp, saved = data.isWatched(t),
                         onLongClick = { data.toggleWatch(t) }
@@ -199,7 +196,7 @@ fun AnimeScreen(
                     Column(Modifier.padding(top = FlixDims.sectionGap)) {
                         SectionHeaderRow("Continue watching · $service")
                         LazyRow(contentPadding = PaddingValues(horizontal = FlixDims.screenPad), horizontalArrangement = Arrangement.spacedBy(FlixDims.cardGap)) {
-                            items(watching.take(20), key = { it.title.key }) { e ->
+                            items(watching.distinctBy { it.title.key }.take(20), key = { it.title.key }) { e ->
                                 LandscapeCard(
                                     e.title, { onResume(e.title) }, progress = e.fraction,
                                     caption = if (e.total > 0) "Episode ${e.progress} of ${e.total}" else "Episode ${e.progress}"
@@ -225,9 +222,9 @@ fun AnimeScreen(
                 item { SkeletonRow() }
                 item { SkeletonRow(landscape = true) }
             }
-            itemsIndexed(visible, key = { _, n -> n }) { _, name ->
+            itemsIndexed(visible.distinct(), key = { _, n -> n }) { _, name ->
                 SectionRow(
-                    name, data.animeRows.getValue(name), onOpen,
+                    name, data.animeRows[name].orEmpty(), onOpen,
                     style = data.animeStyles[name] ?: RowStyle.POSTER,
                     isSaved = { data.isWatched(it) }, onToggle = { data.toggleWatch(it) },
                     onSeeAll = data.animeCollections[name]?.let { c -> { onCollection(c) } }

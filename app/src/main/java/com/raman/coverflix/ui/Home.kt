@@ -2,7 +2,17 @@
 
 package com.raman.coverflix.ui
 
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.foundation.focusGroup
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.translate
+import kotlin.math.pow
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.spring
@@ -125,7 +135,7 @@ fun HeroFeed(
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
             Modifier.fillMaxSize().nestedScroll(stretch.nestedScrollConnection),
-            state = listState, contentPadding = PaddingValues(bottom = 150.dp + LocalMiniInset.current)
+            state = listState, contentPadding = PaddingValues(bottom = (if (FlixLayout.isTv) 56.dp else 150.dp) + LocalMiniInset.current)
         ) {
             item(key = "hero") { hero(heroHeight, stretch, scrollOffset) }
             content()
@@ -190,7 +200,7 @@ fun HomeScreen(
         visible.forEachIndexed { index, name ->
             item(key = name) {
                 SectionRow(
-                    name, data.rows.getValue(name), onOpen,
+                    name, data.rows[name].orEmpty(), onOpen,
                     style = data.rowStyles[name] ?: RowStyle.POSTER,
                     isSaved = { data.isWatched(it) },
                     onToggle = { data.toggleWatch(it) },
@@ -219,54 +229,95 @@ fun HomeScreen(
 }
 
 /**
- * The one tab title style (Movies, Anime, Live TV, Profile), drawn like the Reikai icon: heavy white lettering
- * over a red ink brush stroke, with a few splatter dots flicking off the end of it.
+ * The one tab title style (Movies, Anime, Live TV, Profile), Otavue-style: heavy white lettering with two thin red
+ * brush strokes — a blade slashing up through the first letter and a tapered swoosh under the rest, both drawn
+ * behind the text. Both strokes are drawn in quickly when the title appears.
  */
 @Composable
 fun FlixScreenTitle(text: String, modifier: Modifier = Modifier) {
-    var textW by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    var layout by remember { mutableStateOf<androidx.compose.ui.text.TextLayoutResult?>(null) }
+    val ink = remember(text) { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(text) { ink.animateTo(1f, tween(520, delayMillis = 120, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
     Box(
-        modifier.drawBehind {
-            if (textW <= 0) return@drawBehind
-            val w = textW.toFloat().coerceAtMost(size.width)
-            val thick = 7.5.dp.toPx()
-            val y = size.height - 5.dp.toPx()
+        modifier.drawWithContent {
+            val l = layout
+            if (l == null || text.isEmpty() || l.lineCount == 0) { drawContent(); return@drawWithContent }
             val seed = text.hashCode()
-            fun j(i: Int) = (((seed * 31 + i * 17) and 0xFF) / 255f) - 0.5f // stable jitter in -0.5..0.5
-            // Tapered, slightly ragged brush stroke: thick at the start, drying out towards the end.
-            val top = androidx.compose.ui.graphics.Path()
-            val steps = 14
-            top.moveTo(0f, y)
-            for (i in 0..steps) {
-                val t = i / steps.toFloat()
-                val x = t * w * 0.94f
-                val h = thick * (1f - 0.75f * t * t) * (0.85f + 0.3f * (j(i) + 0.5f))
-                top.lineTo(x, y - h / 2f + j(i + 40) * 1.6f.dp.toPx())
+            fun j(i: Int) = (((seed * 31 + i * 17) and 0xFF) / 255f) - 0.5f
+            val w = l.size.width.toFloat().coerceAtMost(size.width)
+            val g = l.getBoundingBox(0)
+            val base = l.getLineBaseline(0)
+            val capTop = base - (base - l.getLineTop(0)) * 0.72f
+            val red = ReikaiRed.copy(alpha = 0.97f)
+            val p = ink.value
+
+            translate(left = 4.dp.toPx()) {
+                // Underline swoosh (behind): starts under the first letter, sweeps right, thickest early, sharp tail.
+                if (text.length > 1) {
+                    val y = base + 3.5f.dp.toPx()
+                    drawPath(
+                        brushBlade(
+                            Offset(g.left + g.width * 0.55f, y + 1.dp.toPx()), Offset(w + 4.dp.toPx(), y - 1.5f.dp.toPx()),
+                            bow = -2.5f.dp.toPx(), thick = 3.2f.dp.toPx(), peak = 0.3f, upTo = ((p - 0.25f) / 0.75f).coerceIn(0f, 1f),
+                            rough = 0.5f.dp.toPx(), j = ::j
+                        ), red
+                    )
+                }
+                // Slash (behind): low-left of the first letter up to its upper-right, thickest near the top.
+                drawPath(
+                    brushBlade(
+                        Offset(g.left - 5.dp.toPx(), base - (base - capTop) * 0.18f),
+                        Offset(g.right + 6.dp.toPx(), capTop + (base - capTop) * 0.22f),
+                        bow = 1.dp.toPx(), thick = 3.6f.dp.toPx(), peak = 0.72f, upTo = (p / 0.6f).coerceIn(0f, 1f),
+                        rough = 0.4f.dp.toPx(), j = { j(it + 90) }
+                    ), red
+                )
             }
-            for (i in steps downTo 0) {
-                val t = i / steps.toFloat()
-                val x = t * w * 0.94f
-                val h = thick * (1f - 0.75f * t * t) * (0.85f + 0.3f * (j(i + 20) + 0.5f))
-                top.lineTo(x, y + h / 2f + j(i + 60) * 1.6f.dp.toPx())
-            }
-            top.close()
-            drawPath(top, ReikaiRed.copy(alpha = 0.95f))
-            // Splatter off the end, as in the icon.
-            val sx = w * 0.94f
-            drawCircle(ReikaiRed, 2.3f.dp.toPx(), Offset(sx + 5.dp.toPx(), y - 4.dp.toPx() + j(1) * 2.dp.toPx()))
-            drawCircle(ReikaiRed, 1.5f.dp.toPx(), Offset(sx + 11.dp.toPx(), y + 1.dp.toPx() + j(2) * 2.dp.toPx()))
-            drawCircle(Color.White.copy(alpha = 0.9f), 1.1f.dp.toPx(), Offset(sx + 8.dp.toPx(), y - 8.dp.toPx() + j(3) * 1.5f.dp.toPx()))
+            drawContent()
         }
     ) {
         Text(
-            text, Modifier.padding(bottom = 3.dp), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            onTextLayout = { textW = it.size.width },
+            text, Modifier.padding(start = 4.dp, bottom = 7.dp), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            onTextLayout = { layout = it },
             style = MaterialTheme.typography.titleLarge.copy(
                 fontSize = 25.sp, lineHeight = 30.sp, letterSpacing = (-0.4).sp, fontWeight = FontWeight.Black,
                 shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.55f), Offset(0f, 2f), 6f)
             )
         )
     }
+}
+
+/**
+ * A tapered brush blade along a gently bowed line from [a] to [b]: pointed at both ends, widest at [peak] (0..1),
+ * with a little stable raggedness. [upTo] (0..1) draws only the first part, for the ink-in animation.
+ */
+internal fun brushBlade(
+    a: Offset, b: Offset, bow: Float, thick: Float, peak: Float, upTo: Float, rough: Float, j: (Int) -> Float
+): androidx.compose.ui.graphics.Path {
+    val path = androidx.compose.ui.graphics.Path()
+    if (upTo <= 0f) return path
+    val dx = b.x - a.x; val dy = b.y - a.y
+    val len = kotlin.math.sqrt(dx * dx + dy * dy).coerceAtLeast(1f)
+    val nx = -dy / len; val ny = dx / len
+    val ctrl = Offset((a.x + b.x) / 2f + nx * bow, (a.y + b.y) / 2f + ny * bow)
+    val exp = (kotlin.math.ln(0.5) / kotlin.math.ln(peak.toDouble())).toFloat()
+    val steps = 24
+    val upper = ArrayList<Offset>(steps + 1); val lower = ArrayList<Offset>(steps + 1)
+    for (i in 0..steps) {
+        val t = i / steps.toFloat() * upTo
+        val u = 1f - t
+        val x = u * u * a.x + 2 * u * t * ctrl.x + t * t * b.x
+        val y = u * u * a.y + 2 * u * t * ctrl.y + t * t * b.y
+        // Width profile: 0 at both ends, max at peak; the animated head stays blunt-ish so it reads as ink flowing.
+        val half = thick / 2f * kotlin.math.sin(Math.PI * t.toDouble().pow(exp.toDouble())).toFloat().coerceAtLeast(0f)
+        upper += Offset(x + nx * (half + j(i) * rough), y + ny * (half + j(i) * rough))
+        lower += Offset(x - nx * (half + j(i + 50) * rough), y - ny * (half + j(i + 50) * rough))
+    }
+    path.moveTo(upper[0].x, upper[0].y)
+    for (pt in upper.drop(1)) path.lineTo(pt.x, pt.y)
+    for (pt in lower.asReversed()) path.lineTo(pt.x, pt.y)
+    path.close()
+    return path
 }
 
 /**
@@ -340,7 +391,7 @@ private fun ContinueRow(data: AppData, onOpen: (Title) -> Unit) {
             contentPadding = PaddingValues(horizontal = FlixDims.screenPad),
             horizontalArrangement = Arrangement.spacedBy(FlixDims.cardGap)
         ) {
-            items(data.progress.toList(), key = { it.id }) { p ->
+            items(data.progress.toList().distinctBy { it.id }, key = { it.id }) { p ->
                 val left = ((p.dur - p.pos) / 60_000).toInt().coerceAtLeast(1)
                 LandscapeCard(
                     p.title, { onOpen(p.title) }, progress = p.fraction,
@@ -373,6 +424,7 @@ private fun heroActions(t: Title, data: AppData): List<DetailAction> {
     }
 }
 
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun HeroPager(
     items: List<Title>, height: Dp, stretch: HeroStretchState, scrollOffset: () -> Int, pager: PagerState,
@@ -381,17 +433,73 @@ fun HeroPager(
     val cs = MaterialTheme.colorScheme
     val active = LocalRouteActive.current
     val scope = androidx.compose.runtime.rememberCoroutineScope()
+    // ── TV: the hero is one focus stop. ◀ ▶ move between its buttons and, past the last one, to the next / previous
+    //    title (like Google TV); it never auto-advances under the remote, and focus follows onto the new page.
+    val tv = FlixLayout.isTv
+    val heroFocus = remember { androidx.compose.ui.focus.FocusRequester() }
+    var heroFocused by remember { mutableStateOf(false) }
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    fun tvTurn(to: Int) {
+        if (items.isEmpty()) return
+        scope.launch {
+            pager.animateScrollToPage(Math.floorMod(to, items.size))
+            delay(60)
+            runCatching { heroFocus.requestFocus() }
+        }
+    }
+    // First time the tab is shown on TV, start on the hero's main button rather than the top-right toolbar.
+    var tvStarted by remember { mutableStateOf(false) }
+    LaunchedEffect(tv, active, items.isNotEmpty()) {
+        if (!tv || !active || tvStarted || items.isEmpty()) return@LaunchedEffect
+        delay(480)
+        repeat(10) {
+            if (heroFocused) { tvStarted = true; return@LaunchedEffect }
+            runCatching { heroFocus.requestFocus() }
+            delay(150)
+        }
+        tvStarted = true
+    }
     Box(
         Modifier.fillMaxWidth()
             .heroStretchHeight(height) { stretch.stretchPx }
             .graphicsLayer { clip = true }
+            .then(
+                if (tv) Modifier
+                    .onFocusChanged { heroFocused = it.hasFocus }
+                    .onPreviewKeyEvent { e ->
+                        if (e.type != androidx.compose.ui.input.key.KeyEventType.KeyDown || items.size < 2) return@onPreviewKeyEvent false
+                        when (e.key) {
+                            androidx.compose.ui.input.key.Key.DirectionRight -> {
+                                if (!focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Right)) tvTurn(pager.currentPage + 1)
+                                true
+                            }
+                            androidx.compose.ui.input.key.Key.DirectionLeft -> {
+                                // On the first title, ◀ past the first button opens the side menu as usual.
+                                if (pager.currentPage == 0) false
+                                else { if (!focusManager.moveFocus(androidx.compose.ui.focus.FocusDirection.Left)) tvTurn(pager.currentPage - 1); true }
+                            }
+                            else -> false
+                        }
+                    }
+                    .focusRequester(heroFocus)
+                    .focusProperties {
+                        onExit = {
+                            val d = requestedFocusDirection
+                            if (d == androidx.compose.ui.focus.FocusDirection.Right ||
+                                (d == androidx.compose.ui.focus.FocusDirection.Left && pager.currentPage > 0)
+                            ) cancelFocusChange()
+                        }
+                    }
+                    .focusGroup()
+                else Modifier
+            )
     ) {
         if (items.isEmpty()) {
             Box(Modifier.fillMaxSize().shimmer())
             return@Box
         }
-        LaunchedEffect(items.size, FlixUiPrefs.heroAutoPlay, active) {
-            while (active && items.size > 1 && FlixUiPrefs.heroAutoPlay) {
+        LaunchedEffect(items.size, FlixUiPrefs.heroAutoPlay, active, heroFocused) {
+            while (active && items.size > 1 && FlixUiPrefs.heroAutoPlay && !(tv && heroFocused)) {
                 delay(6_500)
                 if (!pager.isScrollInProgress) pager.animateScrollToPage((pager.currentPage + 1) % items.size)
             }
@@ -401,15 +509,17 @@ fun HeroPager(
         LaunchedEffect(pager) {
             snapshotFlow { pager.currentPage }.drop(1).collect { if (heroDragged.value) heroBuzz(Haptic.TICK) }
         }
-        HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = 1) { page ->
+        // TV: no swiping and no off-screen neighbours, so focus can never sit on a page that isn't showing.
+        HorizontalPager(pager, Modifier.fillMaxSize(), beyondViewportPageCount = if (tv) 0 else 1, userScrollEnabled = !tv) { page ->
             val t = items[page.coerceAtMost(items.lastIndex)]
-            val picture = if (preferPoster) t.poster ?: t.backdrop else t.backdrop ?: t.poster
+            // TV heroes are wide: always the backdrop there, even on the poster-first anime tab.
+            val picture = if (preferPoster && !tv) t.poster ?: t.backdrop else t.backdrop ?: t.poster
             // clipToBounds: the parallax / zoomed picture must never paint over the neighbouring hero card
             Box(Modifier.fillMaxSize().clipToBounds()) {
                 AsyncImage(
                     model = picture, contentDescription = t.name,
                     contentScale = ContentScale.Crop,
-                    alignment = if (picture == t.backdrop && !preferPoster) Alignment.Center else Alignment.TopCenter,
+                    alignment = if (picture == t.backdrop && (!preferPoster || tv)) Alignment.Center else Alignment.TopCenter,
                     modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().height(height)
                         .heroStretchZoom { stretch.stretchPx }
                         .graphicsLayer {
@@ -519,7 +629,8 @@ fun HeroPager(
             }
         }
         if (items.size > 1) HeroDots(
-            count = items.size, current = pager.currentPage, running = active && FlixUiPrefs.heroAutoPlay && !pager.isScrollInProgress,
+            count = items.size, current = pager.currentPage,
+            running = active && FlixUiPrefs.heroAutoPlay && !pager.isScrollInProgress && !(tv && heroFocused),
             onSelect = { i -> scope.launch { pager.animateScrollToPage(i) } },
             modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)
         )
@@ -551,6 +662,8 @@ private fun HeroDots(count: Int, current: Int, running: Boolean, onSelect: (Int)
             Box(
                 Modifier.width(w).height(6.dp).clip(RoundedCornerShape(50))
                     .background(Color.White.copy(alpha = if (on) 0.28f else a))
+                    // Dots are for touch only: on TV they'd be invisible focus stops (◀ ▶ on the hero changes title).
+                    .focusProperties { canFocus = !FlixLayout.isTv }
                     .clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) { onSelect(i) }
             ) {
                 if (on) Box(Modifier.fillMaxHeight().fillMaxWidth(fill.value).clip(RoundedCornerShape(50)).background(Color.White))

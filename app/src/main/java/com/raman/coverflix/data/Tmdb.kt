@@ -1,5 +1,7 @@
 package com.raman.coverflix.data
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import org.json.JSONObject
 import java.time.LocalDate
 import java.util.Locale
@@ -119,7 +121,42 @@ object Tmdb {
         val a = o.optJSONArray("episodes") ?: return emptyList()
         return (0 until a.length()).map { a.getJSONObject(it) }.map { e ->
             val n = e.optInt("episode_number")
-            Episode(if (imdb != null) "$imdb:$season:$n" else "", season, n, e.str("name") ?: "Episode $n")
+            Episode(
+                if (imdb != null) "$imdb:$season:$n" else "", season, n, e.str("name") ?: "Episode $n",
+                still = img(e.str("still_path"), "w300"),
+                overview = e.str("overview"),
+                airDate = e.str("air_date")?.take(10),
+                runtime = e.optInt("runtime", 0)
+            )
+        }
+    }
+
+    /** TMDB tv id for an IMDb id (null if TMDB doesn't know it). */
+    suspend fun tvIdForImdb(key: String, imdb: String): String? {
+        val o = JSONObject(Http.get("$BASE/find/$imdb?api_key=$key&external_source=imdb_id"))
+        return o.optJSONArray("tv_results")?.optJSONObject(0)?.optInt("id")?.takeIf { it > 0 }?.toString()
+    }
+
+    /**
+     * Fills in stills, synopses and air dates TMDB has for [eps] (an addon's episode list of the series [imdb]).
+     * Names are only replaced where the addon gave a placeholder ("Episode 3"). Returns [eps] unchanged on any failure.
+     */
+    suspend fun fillEpisodes(key: String, imdb: String, eps: List<Episode>): List<Episode> {
+        if (key.isBlank() || eps.isEmpty() || eps.all { it.still != null }) return eps
+        val tv = softCall { tvIdForImdb(key, imdb) } ?: return eps
+        val seasons = eps.map { it.season }.filter { it >= 0 }.distinct()
+        val known = kotlinx.coroutines.coroutineScope {
+            seasons.map { s -> async { softLoad { season(key, tv, s, null) } } }.awaitAll().flatten()
+        }.associateBy { it.season to it.number }
+        if (known.isEmpty()) return eps
+        val placeholder = Regex("""^(Episode|Ep\.?|E)\s*\d+$""", RegexOption.IGNORE_CASE)
+        return eps.map { e ->
+            val k = known[e.season to e.number] ?: return@map e
+            e.copy(
+                title = if (e.title.isBlank() || placeholder.matches(e.title.trim())) k.title else e.title,
+                still = e.still ?: k.still, overview = e.overview ?: k.overview,
+                airDate = e.airDate ?: k.airDate, runtime = if (e.runtime > 0) e.runtime else k.runtime
+            )
         }
     }
 

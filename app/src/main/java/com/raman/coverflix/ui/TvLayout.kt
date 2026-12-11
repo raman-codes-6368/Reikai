@@ -42,6 +42,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -186,6 +187,15 @@ private class FocusRingNode(private val src: InteractionSource) : Modifier.Node(
             cornerRadius = CornerRadius((r - stroke / 2f).coerceAtLeast(0f)),
             style = Stroke(stroke)
         )
+        // Thin dark inner line: keeps the ring readable on white buttons and bright posters.
+        val inner = 1.5.dp.toPx()
+        drawRoundRect(
+            Color.Black.copy(alpha = 0.45f),
+            topLeft = Offset(stroke + inner / 2f, stroke + inner / 2f),
+            size = Size(size.width - 2 * stroke - inner, size.height - 2 * stroke - inner),
+            cornerRadius = CornerRadius((r - stroke - inner / 2f).coerceAtLeast(0f)),
+            style = Stroke(inner)
+        )
     }
 }
 
@@ -209,88 +219,32 @@ fun LayoutPickerDialog(onDone: () -> Unit) {
     val mobileFocus = remember { FocusRequester() }
     val pick: (LayoutMode) -> Unit = { FlixLayout.choose(it); onDone() }
     // Dismissing (Back / tap outside) keeps whatever is in effect, so the question is never asked again by surprise.
-    FlixDialog(onDismiss = { FlixLayout.choose(FlixLayout.mode); onDone() }) {
-        Column(Modifier.padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("Choose your layout", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
-            Text(
-                FlixLayout.detected?.let { "Looks like a TV (${it.label}). " } ?: "Looks like a phone or tablet. ",
-                Modifier.padding(top = 6.dp), color = cs.onSurfaceVariant,
-                style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center
+    val sel: (LayoutMode) -> Boolean = { FlixLayout.chosen && FlixLayout.mode == it }
+    FlixDialog(
+        onDismiss = { FlixLayout.choose(FlixLayout.mode); onDone() },
+        title = "Choose a layout",
+        subtitle = (FlixLayout.detected?.let { "This looks like a TV (${it.label})." } ?: "This looks like a phone or tablet.") +
+            " You can change it later in Settings, Appearance."
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            DialogOption(
+                "Mobile", sel(LayoutMode.MOBILE), { pick(LayoutMode.MOBILE) }, Modifier.focusRequester(mobileFocus),
+                subtitle = "Touch controls and a bottom bar" + if (!detectedTv) ". Detected" else "", icon = Ti.DeviceMobile
             )
-            Text(
-                "You can change this anytime in Settings → Appearance.",
-                color = cs.mutedText, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center
+            DialogOption(
+                "TV", sel(LayoutMode.TV), { pick(LayoutMode.TV) }, Modifier.focusRequester(tvFocus),
+                subtitle = "Remote control and a side menu" + if (detectedTv) ". Detected" else "", icon = Ti.DeviceTv
             )
-            Spacer(Modifier.height(18.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                LayoutOption(
-                    Ti.DeviceMobile, "Mobile", "Touch, bottom bar", detected = !detectedTv,
-                    selected = FlixLayout.chosen && FlixLayout.mode == LayoutMode.MOBILE,
-                    modifier = Modifier.weight(1f).focusRequester(mobileFocus)
-                ) { pick(LayoutMode.MOBILE) }
-                LayoutOption(
-                    Ti.DeviceTv, "TV", "Remote, side menu", detected = detectedTv,
-                    selected = FlixLayout.chosen && FlixLayout.mode == LayoutMode.TV,
-                    modifier = Modifier.weight(1f).focusRequester(tvFocus)
-                ) { pick(LayoutMode.TV) }
-            }
-            Spacer(Modifier.height(12.dp))
-            val autoSel = FlixLayout.chosen && FlixLayout.mode == LayoutMode.AUTO
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-                    .background(if (autoSel) cs.primary.copy(alpha = 0.14f) else cs.surfaceContainerHighest.copy(alpha = 0.6f))
-                    .bounceClick { pick(LayoutMode.AUTO) }
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Ti.Sparkles, null, Modifier.size(20.dp), tint = cs.primary)
-                Column(Modifier.weight(1f).padding(start = 12.dp)) {
-                    Text("Decide automatically", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        "Uses ${if (detectedTv) "TV" else "Mobile"} on this device",
-                        color = cs.mutedText, style = MaterialTheme.typography.bodySmall
-                    )
-                }
-                if (autoSel) Icon(Ti.Check, null, Modifier.size(20.dp), tint = cs.primary)
-            }
+            DialogOption(
+                "Automatic", sel(LayoutMode.AUTO), { pick(LayoutMode.AUTO) },
+                subtitle = "Uses ${if (detectedTv) "TV" else "Mobile"} on this device", icon = Ti.Adjustments
+            )
         }
     }
     // Remotes have no touch: start on the detected option so OK confirms it.
     LaunchedEffect(Unit) {
         delay(120)
         runCatching { (if (detectedTv) tvFocus else mobileFocus).requestFocus() }
-    }
-}
-
-@Composable
-private fun LayoutOption(
-    icon: ImageVector, title: String, subtitle: String, detected: Boolean, selected: Boolean,
-    modifier: Modifier = Modifier, onClick: () -> Unit
-) {
-    val cs = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(20.dp)
-    val rim by animateColorAsState(if (selected) cs.primary else Color.White.copy(alpha = 0.10f), label = "layoutRim")
-    Column(
-        modifier.clip(shape)
-            .background(if (selected) cs.primary.copy(alpha = 0.14f) else cs.surfaceContainerHighest.copy(alpha = 0.6f))
-            .border(if (selected) 1.5.dp else 0.75.dp, rim, shape)
-            .bounceClick(onClick)
-            .padding(vertical = 18.dp, horizontal = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Box(
-            Modifier.size(56.dp).clip(RoundedCornerShape(18.dp)).background(cs.primary.copy(alpha = 0.14f)),
-            Alignment.Center
-        ) { Icon(icon, null, Modifier.size(30.dp), tint = cs.primary) }
-        Text(title, Modifier.padding(top = 10.dp), fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
-        Text(subtitle, color = cs.mutedText, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
-        Box(Modifier.padding(top = 8.dp).height(22.dp), Alignment.Center) {
-            if (detected) Text(
-                "DETECTED",
-                Modifier.clip(RoundedCornerShape(50)).background(cs.primary).padding(horizontal = 8.dp, vertical = 2.dp),
-                color = cs.onPrimary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold
-            )
-        }
     }
 }
 
@@ -308,6 +262,49 @@ fun LayoutModeChips(modifier: Modifier = Modifier) {
 // ───────────────────────────── D-pad focus between screen layers ─────────────────────────────
 
 /**
+ * Which layer currently owns the remote. Every active [tvLayer] / [tvOverlay] registers its requester here (newest
+ * last), and [MainActivity] hands a D-pad press to the top one whenever nothing in the window holds focus — e.g.
+ * right after the focused item was removed (a hero page changed, a dialog closed, a row reloaded). Without this a
+ * press with no focused item lands on whatever Compose finds first, usually a covered layer that refuses it, and
+ * the app looks frozen to the remote.
+ */
+object TvFocus {
+    private val layers = ArrayList<FocusRequester>()
+    /** True while any composable in the main window holds focus (set from the app's root). */
+    @Volatile var hasFocus: Boolean = false
+
+    internal fun push(fr: FocusRequester) { layers.remove(fr); layers.add(fr) }
+    internal fun remove(fr: FocusRequester) { layers.remove(fr) }
+
+    /** Moves focus into the top layer; false when no layer is registered. */
+    fun rescue(): Boolean {
+        for (i in layers.indices.reversed()) {
+            if (runCatching { layers[i].requestFocus() }.isSuccess) return true
+        }
+        return false
+    }
+}
+
+/** Keeps asking for focus until something inside the layer holds it (content often arrives after the layer). */
+@Composable
+private fun TvFocusClaim(fr: FocusRequester, active: Boolean, inside: androidx.compose.runtime.State<Boolean>, firstDelay: Long) {
+    androidx.compose.runtime.DisposableEffect(fr, active) {
+        if (active) TvFocus.push(fr)
+        onDispose { TvFocus.remove(fr) }
+    }
+    LaunchedEffect(active) {
+        if (!active) return@LaunchedEffect
+        delay(firstDelay)
+        var tries = 0
+        while (!inside.value && tries < 30) {
+            runCatching { fr.requestFocus() }
+            tries++
+            delay(150)
+        }
+    }
+}
+
+/**
  * One screen layer (the tabs, a detail page, the watch page) on TV. Focus search in Compose ignores what is
  * drawn on top, so a covered layer must refuse focus ([block]) or the remote would wander into screens hidden
  * underneath. When the layer becomes the top one again, focus jumps back in, to the item last focused there.
@@ -317,12 +314,64 @@ fun LayoutModeChips(modifier: Modifier = Modifier) {
 fun Modifier.tvLayer(active: Boolean, block: Boolean = true): Modifier {
     if (!FlixLayout.isTv) return this
     val fr = remember { FocusRequester() }
-    LaunchedEffect(active) {
-        if (active) { delay(260); runCatching { fr.requestFocus() } }
-    }
+    val inside = remember { mutableStateOf(false) }
+    TvFocusClaim(fr, active, inside, 260)
     return this
+        .onFocusChanged { inside.value = it.hasFocus }
         .focusRequester(fr)
         .focusProperties { onEnter = { if (block && !active) cancelFocusChange() } }
         .focusGroup()
         .focusRestorer()
+}
+
+/**
+ * A full-screen layer drawn over everything ("Who's watching?", the first-launch tutorial). On TV it takes focus as
+ * soon as it appears and never lets the remote slip out to the screens underneath.
+ */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+@Composable
+fun Modifier.tvOverlay(): Modifier {
+    if (!FlixLayout.isTv) return this
+    val fr = remember { FocusRequester() }
+    val inside = remember { mutableStateOf(false) }
+    TvFocusClaim(fr, true, inside, 120)
+    return this
+        .onFocusChanged { inside.value = it.hasFocus }
+        .focusRequester(fr)
+        .focusProperties { onExit = { cancelFocusChange() } }
+        .focusGroup()
+        .focusRestorer()
+}
+
+/**
+ * TV: the element focus should land on when its screen first opens (the Play button on a details page), instead of
+ * the top-left Back arrow. Tried once per screen, with a few retries while the screen's content is still loading.
+ */
+@Composable
+fun Modifier.tvInitialFocus(): Modifier {
+    if (!FlixLayout.isTv) return this
+    val fr = remember { FocusRequester() }
+    val active = LocalRouteActive.current
+    var done by remember { mutableStateOf(false) }
+    val focused = remember { mutableStateOf(false) }
+    LaunchedEffect(active, done) {
+        if (!active || done) return@LaunchedEffect
+        delay(420)
+        repeat(16) {
+            if (focused.value) { done = true; return@LaunchedEffect }
+            runCatching { fr.requestFocus() }
+            delay(150)
+        }
+        done = true
+    }
+    return this.onFocusChanged { focused.value = it.hasFocus }.focusRequester(fr)
+}
+
+/** D-pad / OK keys that should always reach a focused item on TV. */
+fun isRemoteNavKey(keyCode: Int): Boolean = when (keyCode) {
+    android.view.KeyEvent.KEYCODE_DPAD_UP, android.view.KeyEvent.KEYCODE_DPAD_DOWN,
+    android.view.KeyEvent.KEYCODE_DPAD_LEFT, android.view.KeyEvent.KEYCODE_DPAD_RIGHT,
+    android.view.KeyEvent.KEYCODE_DPAD_CENTER, android.view.KeyEvent.KEYCODE_ENTER,
+    android.view.KeyEvent.KEYCODE_NUMPAD_ENTER, android.view.KeyEvent.KEYCODE_BUTTON_A -> true
+    else -> false
 }

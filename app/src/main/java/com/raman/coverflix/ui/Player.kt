@@ -2,6 +2,10 @@
 
 package com.raman.coverflix.ui
 
+import com.raman.coverflix.data.SkipKind
+import com.raman.coverflix.data.SkipSegment
+import com.raman.coverflix.data.SkipTimes
+import com.raman.coverflix.data.softCall
 import android.app.Activity
 import android.app.PictureInPictureParams
 import android.util.Rational
@@ -148,14 +152,21 @@ import com.raman.coverflix.data.SourceHealth
 import com.raman.coverflix.data.Stream
 import com.raman.coverflix.data.StreamLang
 import com.raman.coverflix.data.SubtitleTrack
+import com.raman.coverflix.data.OpenSubtitles
+import com.raman.coverflix.data.OsSubtitle
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withTimeoutOrNull
+import com.raman.coverflix.data.Title
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private data class Playing(val url: String, val ctx: PlayCtx?)
 
-private enum class Panel { NONE, SPEED, AUDIO, SUBTITLES, SUBSTYLE, SOURCES, EXTERNAL, SLEEP, MORE }
+private enum class Panel { NONE, SPEED, AUDIO, SUBTITLES, SUBSTYLE, OPENSUBS, SOURCES, EXTERNAL, SLEEP, MORE }
 
 private enum class Fit(val label: String, val mode: Int) {
     FIT("Fit", AspectRatioFrameLayout.RESIZE_MODE_FIT),
@@ -164,6 +175,12 @@ private enum class Fit(val label: String, val mode: Int) {
 }
 
 private data class Hud(val icon: ImageVector, val text: String, val fraction: Float? = null)
+
+/** How long before an episode ends the next one's sources are searched (well inside the stream cache's lifetime). */
+private const val NEXT_WARM_LEAD_MS = 4 * 60_000L
+
+/** Details page: search the sources of what Play / Resume would start, in the background, as the page opens. */
+internal fun AppData.prefetchFor(req: StreamReq, title: Title) = prefetchForDetail(req.type, req.id, req.title ?: title, req.episode)
 
 private val SpeedChoices = listOf(0.25f, 0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
 private val SubSizes = listOf("Small" to 0.04f, "Normal" to 0.0533f, "Large" to 0.07f, "Huge" to 0.09f)
@@ -216,7 +233,56 @@ internal fun PlayerScreen(session: WatchSession, data: AppData, onBack: () -> Un
     val episodes = rememberPlayerEpisodes(cur.ctx, data)
     SideEffect { session.episodes = episodes }
     var pending by remember(url, ctx) { mutableStateOf<StreamReq?>(null) }
-    val playEpisode: (PlayerEpisode) -> Unit = { pending = it.request }
+    val episodeScope = rememberCoroutineScope()
+    var sameSourceJob by remember(url, ctx) { mutableStateOf<Job?>(null) }
+    /** The picker for [req]. It is a full-screen dialog, so a mini player is brought back up for it. */
+    val openPicker: (StreamReq) -> Unit = { req ->
+        if (session.mode == WatchMode.MINI) session.mode = WatchMode.INLINE
+        pending = req
+    }
+    /**
+     * Another episode of the show that's playing: stay on the source (server) the viewer is watching it on, with no
+     * picker in between. Only if that source has nothing playable for the episode does the usual picker / Auto-resolve
+     * come up.
+     */
+    val playEpisode: (PlayerEpisode) -> Unit = playEpisode@{ ep ->
+        val req = ep.request
+        val c = cur.ctx
+        val showTitle = req.title ?: c?.title
+        if (c == null || showTitle == null || c.source.isBlank() || c.streamType.isBlank()) { openPicker(req); return@playEpisode }
+        if (sameSourceJob?.isActive == true) return@playEpisode
+        val source = c.source
+        val wasTorrent = cur.url.startsWith("magnet:", true)
+        sameSourceJob = episodeScope.launch {
+            val lang = StreamLang.of(c.language)
+            val anime = showTitle.kind == Kind.ANIME
+            val subs = async { withTimeoutOrNull(3_000) { runCatching { data.subtitlesFor(req.type, req.id) }.getOrNull() }.orEmpty() }
+            val st = data.resolveFromSource(req.type, req.id, showTitle, req.episode, source, lang, anime, allowTorrent = wasTorrent)
+            if (st == null) {
+                subs.cancel()
+                Toast.makeText(context, "$source has no stream for ${req.label}. Pick another source.", Toast.LENGTH_SHORT).show()
+                openPicker(req)
+                return@launch
+            }
+            // Failover still works on the new episode: same source's other links first, then everything else.
+            val alternates = data.alternatesFor(req.type, req.id, req.episode, st, lang, showTitle.name, anime)
+                .sortedByDescending { it.addon == source }
+            queue.clear()
+            queue.addAll(alternates)
+            cur = Playing(
+                st.url,
+                PlayCtx(
+                    showTitle, req.id, req.label, st.headers, req.episode, (st.subtitles + subs.await()).distinctBy { it.url }, st.fileIdx,
+                    streamType = req.type, source = st.addon, alternates = alternates, language = c.language
+                )
+            )
+        }
+    }
+    /** Search the next episode's sources while this one plays, so moving on is instant. */
+    val warmEpisode: (PlayerEpisode) -> Unit = { ep ->
+        val showTitle = ep.request.title ?: cur.ctx?.title
+        data.warmStreams(ep.request.type, ep.request.id, showTitle, ep.request.episode)
+    }
     // The watch page asked for another episode.
     LaunchedEffect(session.episodeRequest) {
         val r = session.episodeRequest
@@ -224,8 +290,8 @@ internal fun PlayerScreen(session: WatchSession, data: AppData, onBack: () -> Un
     }
     key(cur) {
         val start = if (cur.url == url) startAt else 0L
-        if (cur.url.startsWith("magnet:", true)) TorrentGate(cur.url, title, cur.ctx, data, onBack, switchTo, failover, episodes, playEpisode, start, session)
-        else ExoPlayback(cur.url, title, cur.ctx, data, onBack, switchTo, failover, episodes, playEpisode, start, session)
+        if (cur.url.startsWith("magnet:", true)) TorrentGate(cur.url, title, cur.ctx, data, onBack, switchTo, failover, episodes, playEpisode, start, session, warmEpisode)
+        else ExoPlayback(cur.url, title, cur.ctx, data, onBack, switchTo, failover, episodes, playEpisode, start, session, warmEpisode)
     }
     pending?.let { req ->
         val showTitle = req.title ?: cur.ctx?.title ?: return@let
@@ -254,7 +320,8 @@ internal fun PlayerScreen(session: WatchSession, data: AppData, onBack: () -> Un
 private fun TorrentGate(
     magnet: String, title: String, ctx: PlayCtx?, data: AppData, onBack: () -> Unit,
     onSwitch: (Stream, List<SubtitleTrack>) -> Unit, onFailover: (String) -> Boolean,
-    episodes: PlayerEpisodes, onEpisode: (PlayerEpisode) -> Unit, startAt: Long, session: WatchSession
+    episodes: PlayerEpisodes, onEpisode: (PlayerEpisode) -> Unit, startAt: Long, session: WatchSession,
+    onWarmEpisode: (PlayerEpisode) -> Unit = {}
 ) {
     val context = LocalContext.current
     var local by remember(magnet) { mutableStateOf<String?>(null) }
@@ -279,7 +346,7 @@ private fun TorrentGate(
     BackHandler(enabled = sources) { sources = false }
     val url = local
     if (url != null) {
-        ExoPlayback(url, title, ctx, data, onBack, onSwitch, onFailover, episodes, onEpisode, startAt, session)
+        ExoPlayback(url, title, ctx, data, onBack, onSwitch, onFailover, episodes, onEpisode, startAt, session, onWarmEpisode)
         return
     }
     val canSwitch = ctx != null && ctx.streamType.isNotBlank()
@@ -366,7 +433,8 @@ private fun subLabel(ctx: PlayCtx?): String? {
 private fun ExoPlayback(
     url: String, title: String, ctx: PlayCtx?, data: AppData, onBack: () -> Unit,
     onSwitch: (Stream, List<SubtitleTrack>) -> Unit, onFailover: (String) -> Boolean,
-    episodes: PlayerEpisodes, onEpisode: (PlayerEpisode) -> Unit, startAt: Long, session: WatchSession
+    episodes: PlayerEpisodes, onEpisode: (PlayerEpisode) -> Unit, startAt: Long, session: WatchSession,
+    onWarmEpisode: (PlayerEpisode) -> Unit = {}
 ) {
     val cs = MaterialTheme.colorScheme
     val context = LocalContext.current
@@ -487,10 +555,19 @@ private fun ExoPlayback(
     val nextEp = ctx?.let { episodes.next(it.videoId) }
     var ended by remember(exo) { mutableStateOf(false) }
     LaunchedEffect(ended, nextEp?.request?.id) {
-        if (ended && PlayerPrefs.autoNext) nextEp?.let {
-            // The stream picker for the next episode is a full-screen dialog: bring the watch page up for it.
-            if (session.mode == WatchMode.MINI) session.mode = WatchMode.INLINE
-            onEpisode(it)
+        // Straight on to the next episode, on the same source (see playEpisode in PlayerScreen).
+        if (ended && PlayerPrefs.autoNext) nextEp?.let { onEpisode(it) }
+    }
+    // A few minutes before the end, search the next episode's sources in the background so it starts right away.
+    LaunchedEffect(exo, nextEp?.request?.id) {
+        val n = nextEp ?: return@LaunchedEffect
+        while (isActive) {
+            val d = exo.duration
+            if (d > 0 && d != androidx.media3.common.C.TIME_UNSET && d - exo.currentPosition <= NEXT_WARM_LEAD_MS) {
+                onWarmEpisode(n)
+                break
+            }
+            delay(5_000)
         }
     }
 
@@ -608,6 +685,25 @@ private fun ExoPlayback(
     var locked by remember { mutableStateOf(false) }
     var showUnlock by remember { mutableStateOf(false) }
     var panel by remember { mutableStateOf(Panel.NONE) }
+    // A subtitle downloaded from OpenSubtitles joins the running video: same spot, same play state, and it is switched on.
+    val attachSubtitle: (SubtitleTrack) -> Unit = { t ->
+        val item = exo.currentMediaItem
+        if (item != null) {
+            val have = item.localConfiguration?.subtitleConfigurations.orEmpty()
+            if (have.none { it.uri.toString() == t.url }) {
+                val pos = exo.currentPosition
+                val wasPlaying = exo.playWhenReady
+                val cfg = MediaItem.SubtitleConfiguration.Builder(Uri.parse(t.url))
+                    .setMimeType(MimeTypes.APPLICATION_SUBRIP).setLanguage(t.lang).setLabel(t.label)
+                    .setSelectionFlags(C.SELECTION_FLAG_DEFAULT).build()
+                exo.setMediaItem(item.buildUpon().setSubtitleConfigurations(have + cfg).build(), pos)
+                exo.prepare()
+                exo.playWhenReady = wasPlaying
+            }
+            exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setPreferredTextLanguage(t.lang).build()
+        }
+    }
     // Hand this stream to another video app: pause here, remember the spot, pass position / headers / subtitles along.
     val openExternal: (String) -> Unit = { pkg ->
         val at = exo.currentPosition
@@ -684,6 +780,25 @@ private fun ExoPlayback(
             delay(if (controls) 250 else if (session.mode != WatchMode.FULL) 500 else 1000)
         }
     }
+    // Skip intro / recap / outro: AniSkip for anime, TheIntroDB / IntroDB for series. Looked up once the length is known.
+    var skips by remember(exo) { mutableStateOf<List<SkipSegment>>(emptyList()) }
+    LaunchedEffect(exo, ready) {
+        if (!ready || ctx == null || (ctx.streamType != "series" && ctx.streamType != "anime")) return@LaunchedEffect
+        val d = exo.duration.takeIf { it > 0 && it != C.TIME_UNSET } ?: 0L
+        skips = softCall { SkipTimes.forPlayback(ctx, d) }.orEmpty()
+    }
+    val activeSkip = if (live || scrub != null) null else skips.firstOrNull { pos >= it.startMs && pos < it.endMs - 1_500 }
+    // The button stays up for 10 s of the segment by itself, and for the whole segment while the controls are showing.
+    val showSkip = activeSkip != null && !locked && !browsing && panel == Panel.NONE && error == null && mode != WatchMode.MINI &&
+        !PipHost.inPip && (controls || pos - activeSkip.startMs < 10_000)
+    fun doSkip(s: SkipSegment) {
+        FlixHaptics.perform(hapticView, Haptic.CLICK)
+        val toEnd = s.endMs == Long.MAX_VALUE || (dur > 0 && s.endMs >= dur - 3_000)
+        if (s.kind == SkipKind.OUTRO && toEnd && nextEp != null) { playEpisode(nextEp); return }
+        seekToMs(if (s.endMs == Long.MAX_VALUE) (dur - 500).coerceAtLeast(0L) else s.endMs)
+        showHud(Hud(Ti.PlayerForward, s.kind.label.removePrefix("Skip ").replaceFirstChar { it.uppercase() } + " skipped"))
+    }
+
     // Controls fade away on their own while playing.
     LaunchedEffect(controls, playing, touches, scrub, panel, ready, buffering, browsing) {
         if (controls && scrub == null && panel == Panel.NONE && !browsing) {
@@ -794,7 +909,10 @@ private fun ExoPlayback(
             factory = { c ->
                 // TextureView-backed (see res/layout/reikai_player_view.xml): it can be rounded, moved and animated
                 // smoothly, which the floating mini player needs.
-                (android.view.LayoutInflater.from(c).inflate(com.raman.coverflix.R.layout.reikai_player_view, null) as PlayerView).apply {
+                // TV: a SurfaceView instead (reikai_player_view_tv.xml). Video then goes straight to the display's
+                // hardware overlay rather than through the GPU every frame, which TV boxes can't keep up with at 1080p+.
+                val layoutRes = if (FlixLayout.isTv) com.raman.coverflix.R.layout.reikai_player_view_tv else com.raman.coverflix.R.layout.reikai_player_view
+                (android.view.LayoutInflater.from(c).inflate(layoutRes, null) as PlayerView).apply {
                     this.player = exo
                     useController = false
                     setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
@@ -1145,6 +1263,32 @@ private fun ExoPlayback(
             Box(Modifier.align(Alignment.BottomStart).fillMaxWidth((pos.toFloat() / dur).coerceIn(0f, 1f)).height(2.5.dp).background(cs.primary))
         }
 
+        // Skip intro / recap / outro, bottom right, above the controls.
+        AnimatedVisibility(
+            visible = showSkip,
+            modifier = Modifier.align(Alignment.BottomEnd).windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                .padding(end = if (fullscreen) 24.dp else 12.dp, bottom = if (fullscreen) (if (controls) 120.dp else 36.dp) else (if (controls) 64.dp else 14.dp)),
+            enter = fadeIn(FlixMotion.tweenFor(200)), exit = fadeOut(FlixMotion.tweenFor(200))
+        ) {
+            val s = activeSkip ?: skips.firstOrNull()
+            if (s != null) {
+                val toEnd = s.endMs == Long.MAX_VALUE || (dur > 0 && s.endMs >= dur - 3_000)
+                val label = if (s.kind == SkipKind.OUTRO && toEnd && nextEp != null) "Next episode" else s.kind.label
+                val shape = RoundedCornerShape(50)
+                Row(
+                    Modifier.bounceClick { doSkip(s) }.clip(shape).background(Color.White)
+                        .padding(horizontal = if (fullscreen) 20.dp else 14.dp, vertical = if (fullscreen) 11.dp else 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Ti.PlayerForward, null, Modifier.size(if (fullscreen) 20.dp else 16.dp), tint = Color.Black)
+                    Text(
+                        label, Modifier.padding(start = 8.dp), color = Color.Black,
+                        fontSize = if (fullscreen) 15.sp else 13.sp, fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
         // Locked: only an unlock pill, shown on tap.
         AnimatedVisibility(
             visible = locked && showUnlock, modifier = Modifier.align(Alignment.CenterStart).padding(start = 32.dp),
@@ -1283,11 +1427,15 @@ private fun ExoPlayback(
                         }
                         if (opts.isEmpty()) PanelHint("No subtitles came with this stream")
                         Spacer(Modifier.height(6.dp))
+                        if (ctx != null) SheetRow("Search OpenSubtitles", "Find and download subtitles online", false, Ti.Search) { panel = Panel.OPENSUBS }
                         SheetRow("Customize subtitles", "Size, colour, background, edge and position", false, Ti.Typography) { panel = Panel.SUBSTYLE }
                     }
                 }
                 Panel.SUBSTYLE -> PanelScaffold("Subtitle style", { panel = Panel.NONE }, onBack = { panel = Panel.SUBTITLES }) {
                     SubtitleStyleControls()
+                }
+                Panel.OPENSUBS -> PanelScaffold("OpenSubtitles", { panel = Panel.NONE }, onBack = { panel = Panel.SUBTITLES }) {
+                    if (ctx != null) OpenSubsPanel(ctx, attachSubtitle) { panel = Panel.SUBTITLES }
                 }
                 Panel.EXTERNAL -> PanelScaffold("Play in external player", { panel = Panel.NONE }) {
                     val apps = remember(panel) { ExternalPlayer.installed(context) }
@@ -1835,4 +1983,72 @@ private fun InlineControls(
             BarAction(Ti.Maximize, "Full screen", onFullscreen)
         }
     }
+}
+
+
+/** Search OpenSubtitles for the video that is playing, pick a language and tap a result to download it and switch it on. */
+@Composable
+private fun ColumnScope.OpenSubsPanel(ctx: PlayCtx, onAttach: (SubtitleTrack) -> Unit, onDone: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val query = remember(ctx.videoId, ctx.title.id) { OpenSubtitles.queryFor(ctx) }
+    val langs = OpenSubtitles.languages
+    var results by remember { mutableStateOf<List<OsSubtitle>?>(null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf<Long?>(null) }
+    var reload by remember { mutableIntStateOf(0) }
+    LaunchedEffect(query, langs, reload) {
+        results = null; error = null
+        try {
+            results = OpenSubtitles.search(query, langs)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            error = e.message ?: "Couldn’t search OpenSubtitles"
+            results = emptyList()
+        }
+    }
+    SheetLabel("Languages")
+    SheetGrid((OpenSubtitles.commonLanguages + langs).distinct(), 4) { code, m ->
+        PlChip(code.uppercase(), code in langs, { OpenSubtitles.toggleLanguage(code) }, m)
+    }
+    SheetLabel(
+        if (query.isEpisode) "${query.title} · episode ${query.episode}" else query.title
+    )
+    val res = results
+    val err = error
+    when {
+        res == null -> PanelHint("Searching OpenSubtitles…")
+        err != null -> {
+            PanelHint(err)
+            SheetRow("Try again", null, false, Ti.Refresh) { reload++ }
+        }
+        res.isEmpty() -> PanelHint("No subtitles found for these languages. Try another language.")
+        else -> res.take(40).forEach { r ->
+            val sub = listOfNotNull(
+                OpenSubtitles.languageName(r.language),
+                if (r.downloads > 0) "${r.downloads} downloads" else null,
+                if (r.hearingImpaired) "Hearing impaired" else null,
+                if (r.trusted) "Trusted" else null,
+                if (r.machineMade) "Machine translated" else null
+            ).joinToString(" · ")
+            SheetRow(r.title, sub, busy == r.fileId, if (OpenSubtitles.cachedTrack(r) != null) Ti.Check else Ti.Download) {
+                if (busy == null) scope.launch {
+                    busy = r.fileId
+                    try {
+                        val t = OpenSubtitles.download(r)
+                        onAttach(t)
+                        Toast.makeText(context, "Subtitles added", Toast.LENGTH_SHORT).show()
+                        onDone()
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Toast.makeText(context, e.message ?: "Couldn’t download that subtitle", Toast.LENGTH_LONG).show()
+                    }
+                    busy = null
+                }
+            }
+        }
+    }
+    PanelHint("Subtitles by opensubtitles.com. Downloads are saved on this phone and reused.")
 }

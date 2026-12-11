@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -69,92 +70,96 @@ fun TrackDialog(data: AppData, t: Title, onClose: () -> Unit, onConnect: () -> U
         else if (progress > 0 && (status == ListStatus.PLANNING || status == ListStatus.COMPLETED)) status = ListStatus.WATCHING
     }
 
-    FlixDialog(onClose) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(22.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.width(48.dp).height(68.dp).clip(RoundedCornerShape(14.dp)).background(cs.surfaceContainerHighest)) {
-                    AsyncImage(t.poster ?: t.backdrop, t.name, Modifier.fillMaxWidth().height(68.dp), contentScale = ContentScale.Crop)
-                }
-                Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                    Text("Your anime list", color = cs.primary, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Black)
-                    Text(t.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                }
-            }
+    fun save() {
+        if (!busy) scope.launch {
+            busy = true
+            val r = data.saveTrack(t, status, progress, score.toDouble())
+            Toast.makeText(ctx, r.message, Toast.LENGTH_LONG).show()
+            busy = false
+            if (r.ok) onClose()
+        }
+    }
+    fun remove() {
+        if (!busy) scope.launch {
+            busy = true
+            val r = data.removeTrack(t)
+            Toast.makeText(ctx, r.message, Toast.LENGTH_LONG).show()
+            busy = false
+            if (r.ok) onClose()
+        }
+    }
 
-            if (!data.trackerConnected) {
-                Text(
-                    "Connect AniList or MyAnimeList to save this show to your list and keep your progress in sync.",
-                    Modifier.padding(top = 18.dp), color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium
-                )
-                BouncyButton("Connect an account", Ti.User, { onClose(); onConnect() }, Modifier.fillMaxWidth().padding(top = 18.dp), vPad = 16.dp)
-                return@Column
+    if (!data.trackerConnected) {
+        FlixDialog(
+            onClose, title = t.name,
+            subtitle = "Connect AniList or MyAnimeList to save this show to your list and keep your progress in sync.",
+            leading = { DialogPoster(t.poster ?: t.backdrop, t.name) },
+            actions = {
+                DialogButton("Not now", onClose)
+                DialogButton("Connect", { onClose(); onConnect() }, primary = true)
             }
+        )
+        return
+    }
 
-            Row(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Syncs to", color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
-                if (data.aniAccount != null) InfoPill("AniList", cs.primaryContainer, cs.onPrimaryContainer)
-                if (data.malAccount != null) InfoPill("MyAnimeList", cs.primaryContainer, cs.onPrimaryContainer)
+    val syncs = listOfNotNull("AniList".takeIf { data.aniAccount != null }, "MyAnimeList".takeIf { data.malAccount != null })
+    FlixDialog(
+        onClose, title = t.name,
+        subtitle = "Saves to ${syncs.joinToString(" and ")}",
+        leading = { DialogPoster(t.poster ?: t.backdrop, t.name) },
+        actions = {
+            if (existing != null) {
+                DialogButton("Remove", ::remove, danger = true, enabled = !busy)
+                Spacer(Modifier.weight(1f))
             }
-
-            Text("Status", Modifier.padding(top = 18.dp, bottom = 8.dp), color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ListStatus.entries.forEach { s ->
-                    FlixChip(s.label, status == s, {
-                        status = s
-                        if (s == ListStatus.COMPLETED && total > 0) progress = total
-                    })
-                }
+            DialogButton("Cancel", onClose)
+            DialogButton(if (busy) "Saving…" else "Save", ::save, primary = true, enabled = !busy)
+        }
+    ) {
+        DialogSection("Status", first = true)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            ListStatus.entries.forEach { s ->
+                FlixChip(s.label, status == s, {
+                    status = s
+                    if (s == ListStatus.COMPLETED && total > 0) progress = total
+                })
             }
+        }
 
-            Text("Episodes watched", Modifier.padding(top = 18.dp, bottom = 8.dp), color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                FlixIconButton(Ti.Minus, "Fewer episodes", { step(-1) }, size = 48.dp)
-                Text(
-                    if (total > 0) "$progress / $total" else "$progress",
-                    Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black
-                )
-                FlixIconButton(Ti.Plus, "More episodes", { step(1) }, size = 48.dp)
-            }
+        DialogSection("Episodes watched")
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(50)).background(cs.surfaceContainerHighest).padding(4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            FlixIconButton(Ti.Minus, "Fewer episodes", { step(-1) }, size = 44.dp)
+            Text(
+                if (total > 0) "$progress of $total" else "$progress",
+                Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold
+            )
+            FlixIconButton(Ti.Plus, "More episodes", { step(1) }, size = 44.dp)
+        }
 
-            Text("Score", Modifier.padding(top = 18.dp, bottom = 8.dp), color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(end = 4.dp)) {
-                items((0..10).toList()) { n -> FlixChip(if (n == 0) "–" else "$n", score == n, { score = n }) }
-            }
+        DialogSection("Score")
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(end = 4.dp)) {
+            items((0..10).toList()) { n -> FlixChip(if (n == 0) "None" else "$n", score == n, { score = n }) }
+        }
 
-            // Favourites are an AniList feature (MyAnimeList's API has none); the anime has to be on the list first.
-            if (existing != null && data.aniAccount != null) {
-                Text("Favourite", Modifier.padding(top = 18.dp, bottom = 8.dp), color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                FlixChip(if (existing.favourite) "★ On your AniList favourites" else "☆ Add to AniList favourites", existing.favourite, {
+        // Favourites are an AniList feature (MyAnimeList's API has none); the anime has to be on the list first.
+        if (existing != null && data.aniAccount != null) {
+            DialogSection("AniList")
+            DialogOption(
+                "Favourite", existing.favourite, {
                     if (!busy) scope.launch {
                         busy = true
                         val r = data.setFavourite(t, !existing.favourite)
                         Toast.makeText(ctx, r.message, Toast.LENGTH_SHORT).show()
                         busy = false
                     }
-                })
-            }
-
-            Row(Modifier.fillMaxWidth().padding(top = 22.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (existing != null) FlixIconButton(Ti.Trash, "Remove from list", {
-                    if (!busy) scope.launch {
-                        busy = true
-                        val r = data.removeTrack(t)
-                        Toast.makeText(ctx, r.message, Toast.LENGTH_LONG).show()
-                        busy = false
-                        if (r.ok) onClose()
-                    }
-                })
-                BouncyButton(if (busy) "Saving…" else "Save", Ti.Check, {
-                    if (!busy) scope.launch {
-                        busy = true
-                        val r = data.saveTrack(t, status, progress, score.toDouble())
-                        Toast.makeText(ctx, r.message, Toast.LENGTH_LONG).show()
-                        busy = false
-                        if (r.ok) onClose()
-                    }
-                }, Modifier.weight(1f), vPad = 18.dp)
-            }
+                },
+                subtitle = if (existing.favourite) "On your favourites" else "Add to your favourites",
+                icon = Ti.Heart
+            )
         }
     }
 }
@@ -174,40 +179,21 @@ fun listStatusIcon(s: ListStatus) = when (s) {
 fun ListStatusDialog(data: AppData, t: Title, onClose: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val current = data.statusOf(t)
-    FlixDialog(onClose) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(22.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.width(48.dp).height(68.dp).clip(RoundedCornerShape(14.dp)).background(cs.surfaceContainerHighest)) {
-                    AsyncImage(t.poster ?: t.backdrop, t.name, Modifier.fillMaxWidth().height(68.dp), contentScale = ContentScale.Crop)
-                }
-                Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                    Text("My list", color = cs.primary, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Black)
-                    Text(t.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                }
+    FlixDialog(
+        onClose, title = t.name, subtitle = if (current == null) "Add to my list" else "On my list",
+        leading = { DialogPoster(t.poster ?: t.backdrop, t.name) },
+        actions = {
+            if (current != null) {
+                DialogButton("Remove", { data.setListStatus(t, null); onClose() }, danger = true)
+                Spacer(Modifier.weight(1f))
             }
-            Column(Modifier.padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                ListStatus.entries.forEach { s ->
-                    val on = current == s
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))
-                            .background(if (on) cs.primaryContainer else cs.surfaceContainerHighest)
-                            .bounceClick { data.setListStatus(t, s); onClose() }
-                            .padding(horizontal = 16.dp, vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(listStatusIcon(s), null, Modifier.size(22.dp), tint = if (on) cs.onPrimaryContainer else cs.onSurface)
-                        Text(
-                            s.label, Modifier.weight(1f).padding(start = 14.dp), color = if (on) cs.onPrimaryContainer else cs.onSurface,
-                            style = MaterialTheme.typography.titleSmall, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium
-                        )
-                        if (on) Icon(Ti.Check, null, Modifier.size(20.dp), tint = cs.onPrimaryContainer)
-                    }
-                }
+            DialogButton("Close", onClose)
+        }
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            ListStatus.entries.forEach { s ->
+                DialogOption(s.label, current == s, { data.setListStatus(t, s); onClose() }, icon = listStatusIcon(s))
             }
-            if (current != null) BouncyButton(
-                "Remove from my list", Ti.Trash, { data.setListStatus(t, null); onClose() },
-                Modifier.fillMaxWidth().padding(top = 16.dp), filled = false, vPad = 16.dp
-            )
         }
     }
 }

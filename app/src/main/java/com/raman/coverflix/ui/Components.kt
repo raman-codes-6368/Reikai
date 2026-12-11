@@ -408,13 +408,13 @@ fun SectionRow(
             horizontalArrangement = Arrangement.spacedBy(if (style == RowStyle.TOP10) FlixDims.small else FlixDims.cardGap)
         ) {
             when (style) {
-                RowStyle.LANDSCAPE -> items(titles, key = { it.key }) { t ->
+                RowStyle.LANDSCAPE -> items(titles.distinctBy { it.key }, key = { it.key }) { t ->
                     LandscapeCard(t, { onOpen(t) }, onLongClick = onToggle?.let { f -> { f(t) } })
                 }
-                RowStyle.TOP10 -> itemsIndexed(titles, key = { _, t -> t.key }) { i, t ->
+                RowStyle.TOP10 -> itemsIndexed(titles.distinctBy { it.key }, key = { _, t -> t.key }) { i, t ->
                     RankCard(i + 1, t, { onOpen(t) }, isSaved(t), onToggle?.let { f -> { f(t) } })
                 }
-                else -> items(titles, key = { it.key }) { t ->
+                else -> items(titles.distinctBy { it.key }, key = { it.key }) { t ->
                     PosterCard(t, { onOpen(t) }, saved = isSaved(t), onLongClick = onToggle?.let { f -> { f(t) } })
                 }
             }

@@ -2,6 +2,7 @@
 
 package com.raman.coverflix.ui
 
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -61,7 +62,11 @@ fun DetailActionRow(
     val p by animateFloatAsState(if (expanded) 1f else 0f, tween(240, easing = FastOutSlowInEasing), label = "actionMenu")
     val gap = 10.dp
 
-    Row(modifier.fillMaxWidth().height(height), verticalAlignment = Alignment.CenterVertically) {
+    // TV: a button bar sized like a TV app's, not stretched across the whole 16:9 screen.
+    Row(
+        modifier.then(if (FlixLayout.isTv) Modifier.widthIn(max = 540.dp) else Modifier).fillMaxWidth().height(height),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
         Box(
             Modifier.weight(1f).height(height).clip(RoundedCornerShape(40.dp)).background(if (accent) cs.primary else cs.onBackground)
                 .bounceClick(Haptic.CLICK, onPrimary),

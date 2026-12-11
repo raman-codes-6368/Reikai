@@ -62,6 +62,13 @@ object FlixHaptics {
 
     /** [force] ignores the system touch-feedback switch (used for the live preview in Settings). */
     fun perform(view: View, kind: Haptic = Haptic.TICK, force: Boolean = false) {
+        // TVs have no motor and some ship broken vibrator services; a failure here (inside a press effect) used to
+        // take the whole UI down with it.
+        if (FlixLayout.isTv) return
+        runCatching { performUnsafe(view, kind, force) }
+    }
+
+    private fun performUnsafe(view: View, kind: Haptic, force: Boolean) {
         val context = view.context
         val level = strength(context)
         if (level <= 0) return

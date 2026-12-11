@@ -46,6 +46,8 @@ Reikai **does not host, store or upload any media**. It is a player and a catalo
 - **Airing details**: anime seasons show when the next episode airs (day and local time), an airing schedule lists what releases today and through the week, and optional notifications tell you when new episodes are out.
 
 **Watch**
+- **Nuvio plugin repositories**: add a Nuvio `manifest.json` (or GitHub / Codeberg repo link) in Settings → Sources, install the JavaScript scrapers you want and they are searched on every Play. Scrapers run in a QuickJS sandbox.
+- **Aniyomi extension repositories**: add an anime extension repo (`index.min.json`, `aniyomi://add-repo?url=…` or `user/repo`), install extensions and their sources are searched on every Play. Supports extension-lib 12 to 16.
 - **Choose audio first**: pick a language (or Subbed / Dubbed for anime) before streams are searched. Matching relies on how each source labels its streams.
 - **Auto-resolve**: asks every source at once, checks the best links and starts the one that works.
 - **Smart failover**: if a stream dies or stalls, playback moves to the next best one at the same position.

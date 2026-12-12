@@ -36,7 +36,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,8 +63,8 @@ import kotlin.math.abs
 private class TutorialPage(val title: String, val body: String)
 
 private val tutorial = listOf(
-    TutorialPage("Welcome to Reikai", "Movies, series, anime and live TV in one beautiful app."),
-    TutorialPage("Three feeds, one swipe", "Movies, Anime and Live TV each get a featured carousel and shelves of fresh picks. Long-press a poster to save it, pull down to refresh."),
+    TutorialPage("Welcome to Reikai", "Movies, series, anime and manga in one beautiful app."),
+    TutorialPage("Three feeds, one swipe", "Movies and Anime get featured carousels and shelves of fresh picks, and Manga keeps your library and reader. Long-press a poster to save it."),
     TutorialPage("Press play, we find the stream", "Add Stremio / Nuvio addons or CloudStream repositories in Settings → Sources. Reikai asks them all at once and starts the best working link."),
     TutorialPage("Your list, your place", "Sync with AniList and MyAnimeList, keep a watchlist and resume exactly where you stopped. Settings is the gear on your Profile tab."),
 )
@@ -191,7 +190,7 @@ private fun TutorialContent(index: Int, page: TutorialPage, active: Boolean) {
                 1 -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     FeatureTile(Ti.LuClapperboard, "Movies")
                     FeatureTile(Ti.LuSparkles, "Anime")
-                    FeatureTile(Ti.LuTv, "Live TV")
+                    FeatureTile(Ti.LuBook, "Manga")
                 }
                 2 -> OnboardIconTile(Ti.Bolt)
                 else -> OnboardIconTile(Ti.ListCheck)

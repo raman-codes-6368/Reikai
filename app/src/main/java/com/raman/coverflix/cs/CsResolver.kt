@@ -123,12 +123,22 @@ object CsResolver {
     }
 
     private suspend fun search(api: MainAPI, q: CsQuery): SearchResponse? {
+        var answered = false
+        var threw = false
+        // Plugins implement only one of the search entry points; the others throw NotImplementedError.
+        suspend fun <T : Any> ask(block: suspend () -> T?): T? = try {
+            block()?.also { answered = true }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            threw = true
+            null
+        }
         val res = withTimeoutOrNull(SEARCH_MS) {
-            // Plugins implement only one of the search entry points; the others throw NotImplementedError.
-            runCatching { api.search(q.name) }.getOrNull()
-                ?: runCatching { api.search(q.name, 1)?.items }.getOrNull()
-                ?: runCatching { api.quickSearch(q.name) }.getOrNull()
+            ask { api.search(q.name) } ?: ask { api.search(q.name, 1)?.items } ?: ask { api.quickSearch(q.name) }
         }.orEmpty()
+        // Every entry point failed: the site is down or the plugin is broken, which is not the same as "title not found".
+        if (!answered && threw) throw IllegalStateException("${api.name} could not search")
         return res.map { it to score(it, q) }.filter { it.second >= 0.8 }.maxByOrNull { it.second }?.first
     }
 

@@ -35,7 +35,6 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -97,7 +96,7 @@ private fun LanguageScreen(title: Title, anime: Boolean, onClose: () -> Unit, on
     val hide = setOf(StreamLang.SUBBED, StreamLang.DUBBED)
     val original = title.originalLang
     fun isOriginal(l: StreamLang) = l != StreamLang.ANY && original.isNotBlank() &&
-        (l.code.equals(original.take(2), true) || (original.length > 3 && l.code.equals(original.substringBefore('-'), true)))
+            (l.code.equals(original.take(2), true) || (original.length > 3 && l.code.equals(original.substringBefore('-'), true)))
     // The language the content was made in comes first and is marked "(Original)".
     val options = (StreamLang.entries - hide).sortedWith(compareBy({ if (isOriginal(it)) 0 else if (it == StreamLang.ANY) 2 else 1 }))
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding()) {
@@ -331,29 +330,22 @@ fun StreamPickerContent(
                 )
             }
             if (!done) FlixSpinner(Modifier.size(24.dp), color = Color.White, strokeWidth = 2.5.dp)
-            else if (streams.isNotEmpty()) Text(
-                "${streams.size} found", Modifier.clip(RoundedCornerShape(50)).background(PlTile).padding(horizontal = 10.dp, vertical = 5.dp),
-                color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold
-            )
+            else if (streams.isNotEmpty()) Text("${streams.size}", color = PlSecondary, style = MaterialTheme.typography.labelLarge)
             if (onClose != null) {
                 Spacer(Modifier.width(10.dp))
                 PlIconButton(Ti.X, "Close", onClose)
             }
         }
 
-        if (buckets.size > 1) LazyRow(
+        // One filter strip: qualities, then sources.
+        if (buckets.size > 1 || addons.size > 1) LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(bottom = 8.dp)
+            verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(bottom = 10.dp)
         ) {
-            item { PlChip("All", qFilter == null, { qFilter = null }) }
-            items(buckets) { b -> PlChip(bucketLabel(b), qFilter == b, { qFilter = if (qFilter == b) null else b }) }
-        }
-        if (addons.size > 1) LazyRow(
-            contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.padding(bottom = 8.dp)
-        ) {
-            item { PlChip("Every source", srcFilter == null, { srcFilter = null }) }
-            items(addons) { a -> PlChip(a, srcFilter == a, { srcFilter = if (srcFilter == a) null else a }) }
+            item { PlChip("All", qFilter == null && srcFilter == null, { qFilter = null; srcFilter = null }) }
+            if (buckets.size > 1) items(buckets) { b -> PlChip(bucketLabel(b), qFilter == b, { qFilter = if (qFilter == b) null else b }) }
+            if (buckets.size > 1 && addons.size > 1) item { Box(Modifier.width(1.dp).height(22.dp).background(Color(0x33FFFFFF))) }
+            if (addons.size > 1) items(addons) { a -> PlChip(a, srcFilter == a, { srcFilter = if (srcFilter == a) null else a }) }
         }
 
         when {
@@ -394,71 +386,38 @@ private fun EmptyStreams(head: String, body: String) {
     }
 }
 
+/** One calm row per stream: quality, name, and a single line of facts. */
 @Composable
 private fun StreamCard(st: Stream, best: Boolean, current: Boolean, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(18.dp)
-    val meta = remember(st) { metaOf(st) }
-    val health = remember(st.addon) { com.raman.coverflix.data.SourceHealth.record(st.addon) }
-    val name = remember(st) { st.name.lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" · ") }
-    val file = remember(st) { st.title.lines().map { it.trim() }.firstOrNull { it.isNotEmpty() }.orEmpty() }
-    val highlight = best || current
-    Row(
-        Modifier.fillMaxWidth().bounceClick(Haptic.CLICK, onClick).clip(shape)
-            .background(if (current) cs.primary.copy(alpha = 0.14f) else PlTile)
-            .then(if (current) Modifier.border(1.dp, cs.primary.copy(alpha = 0.7f), shape) else Modifier)
-            .padding(14.dp),
-        verticalAlignment = Alignment.Top
-    ) {
-        Box(
-            Modifier.width(54.dp).height(34.dp).clip(RoundedCornerShape(10.dp))
-                .background(if (highlight) cs.primary else Color(0xFF2C2D38)),
-            Alignment.Center
-        ) {
-            Text(
-                badgeLabel(st.quality), color = if (highlight) cs.onPrimary else Color.White,
-                fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1
-            )
-        }
-        Column(Modifier.weight(1f).padding(start = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    st.addon.uppercase(), Modifier.weight(1f, fill = false), color = PlSecondary, style = MaterialTheme.typography.labelSmall,
-                    fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
-                )
-                if (st.torrent) MiniTag("Torrent")
-                if (st.external) MiniTag("Browser")
-                if (health.plays >= 3 && health.playFails == 0) MiniTag("Reliable")
-                else if (health.avgMs > 8_000) MiniTag("Slow source")
-                if (current) InfoPill("Playing", cs.primary, cs.onPrimary)
-                else if (best) InfoPill("Best match", cs.primary.copy(alpha = 0.18f), cs.primary)
-            }
-            if (name.isNotBlank()) Text(name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-            if (file.isNotBlank() && file != name) Text(
-                file, color = PlSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis
-            )
-            if (meta.isNotEmpty()) FlowRow(
-                Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) { meta.forEach { MiniTag(it) } }
-        }
-        Box(
-            Modifier.padding(start = 8.dp).size(36.dp).clip(CircleShape)
-                .background(if (best) cs.primary else Color.Transparent)
-                .border(0.75.dp, if (best) Color.Transparent else Color(0x29FFFFFF), CircleShape),
-            Alignment.Center
-        ) {
-            Icon(Ti.Play, null, Modifier.size(16.dp), tint = if (best) cs.onPrimary else Color.White)
-        }
+    val name = remember(st) {
+        st.name.lines().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" ")
+            .ifBlank { st.title.lines().firstOrNull()?.trim().orEmpty() }.ifBlank { st.addon }
     }
-}
-
-@Composable
-private fun MiniTag(text: String) {
-    val cs = MaterialTheme.colorScheme
-    Text(
-        text, Modifier.clip(RoundedCornerShape(6.dp)).border(0.75.dp, Color(0x29FFFFFF), RoundedCornerShape(6.dp)).padding(horizontal = 7.dp, vertical = 2.dp),
-        color = PlSecondary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1
-    )
+    val facts = remember(st) {
+        (listOf(st.addon) + metaOf(st).take(3) + listOfNotNull(
+            if (st.torrent) "Torrent" else null, if (st.external) "Browser" else null
+        )).joinToString(" · ")
+    }
+    Row(
+        Modifier.fillMaxWidth().bounceClick(Haptic.CLICK, onClick).clip(RoundedCornerShape(16.dp))
+            .background(if (current) cs.primary.copy(alpha = 0.16f) else PlTile.copy(alpha = 0.6f))
+            .padding(horizontal = 14.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            badgeLabel(st.quality), Modifier.width(52.dp), color = if (current || best) cs.primary else Color.White,
+            fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1
+        )
+        Column(Modifier.weight(1f).padding(start = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(name, color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+            Text(facts, color = PlSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (current || best) Text(
+            if (current) "Playing" else "Best", Modifier.padding(start = 10.dp), color = cs.primary,
+            style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold
+        )
+    }
 }
 
 private fun qualityBucket(q: Int): Int = when {

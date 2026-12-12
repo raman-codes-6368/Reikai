@@ -124,10 +124,6 @@ data class Stream(
     val torrent: Boolean = false, val fileIdx: Int? = null
 )
 
-data class Channel(val name: String, val logo: String?, val group: String, val url: String)
-
-data class Playlist(val name: String, val url: String)
-
 /** What is being played, so the player can save/restore the position. */
 data class PlayCtx(
     val title: Title, val videoId: String, val label: String, val headers: Map<String, String> = emptyMap(),
@@ -268,17 +264,6 @@ data class SyncOp(
             o.optInt("progress"), o.optDouble("score", 0.0), o.optBoolean("fav"), o.optLong("ts"),
             o.optInt("tries"), o.optString("error"), o.optString("name")
         )
-    }
-}
-
-/** A Live TV source: a category playlist, one of the user's playlists, or the special favourites / all lists. */
-data class LiveSource(val name: String, val url: String) {
-    val isFavorites: Boolean get() = url == FAV
-    val isAll: Boolean get() = url == ALL
-
-    companion object {
-        const val FAV = "coverflix:favorites"
-        const val ALL = "coverflix:all"
     }
 }
 

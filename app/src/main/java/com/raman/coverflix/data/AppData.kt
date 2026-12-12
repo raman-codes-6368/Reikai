@@ -130,7 +130,6 @@ class AppData(private val prefs: Prefs) {
     /** Title the "Add to my list" sheet is open for (any screen sets it; the app root shows the sheet). */
     var listTarget by mutableStateOf<Title?>(null)
     val recent = mutableStateListOf<Title>().also { it.addAll(prefs.readTitles("recent")) }
-    val playlists = mutableStateListOf<Playlist>().also { it.addAll(prefs.readPlaylists()) }
     val addons = mutableStateListOf<Addon>().also { it.addAll(prefs.readAddons()) }
     val csRepos = mutableStateListOf<CsRepo>().also { it.addAll(prefs.readCsRepos()) }
     val nuvioRepos = mutableStateListOf<NuvioRepo>().also { it.addAll(prefs.readNuvioRepos()) }
@@ -176,9 +175,6 @@ class AppData(private val prefs: Prefs) {
     /** Changes not yet written to a service (offline, rate limited, signed out). Survives restarts. */
     val pending = mutableStateListOf<SyncOp>().also { it.addAll(prefs.readPending()) }
 
-    val favorites = mutableStateListOf<Channel>().also { it.addAll(prefs.readFavorites()) }
-    val channelFailed = mutableStateMapOf<String, Boolean>()
-    private val channelJobs = HashSet<String>()
 
     val rowOrder = mutableStateListOf<String>()
     val rowStyles = mutableStateMapOf<String, RowStyle>()
@@ -255,10 +251,8 @@ class AppData(private val prefs: Prefs) {
             ?.let { rows[it] }.orEmpty().filter { it.backdrop != null }.take(6)
 
     var animeSel by mutableIntStateOf(0)
-    var liveSel by mutableIntStateOf(0)
     var query by mutableStateOf("")
     val animeCache = mutableStateMapOf<Int, List<Title>>()
-    val channelCache = mutableStateMapOf<String, List<Channel>>()
 
     var discType by mutableStateOf("movie")
     var discGenre by mutableStateOf<String?>(null)
@@ -285,7 +279,6 @@ class AppData(private val prefs: Prefs) {
         library.clear(); library.addAll(prefs.readLibrary())
         pending.clear(); pending.addAll(prefs.readPending())
         loadSyncState()
-        favorites.clear(); favorites.addAll(prefs.readFavorites())
     }
 
     fun addProfile(draft: UserProfile): UserProfile {
@@ -308,6 +301,7 @@ class AppData(private val prefs: Prefs) {
         profiles.removeAll { it.id == id }
         prefs.writeProfiles(profiles.toList())
         prefs.wipeProfile(id)
+        java.io.File(prefs.appCtx.filesDir, "manga/p$id").deleteRecursively()
         if (wasActive) switchProfile(profiles.first().id)
     }
 
@@ -340,17 +334,6 @@ class AppData(private val prefs: Prefs) {
         recent.add(0, t)
         while (recent.size > 30) recent.removeAt(recent.lastIndex)
         prefs.writeTitles("recent", recent.toList())
-    }
-
-    fun addPlaylist(p: Playlist) {
-        playlists.add(p)
-        prefs.writePlaylists(playlists.toList())
-    }
-
-    fun removePlaylist(p: Playlist) {
-        playlists.remove(p)
-        prefs.writePlaylists(playlists.toList())
-        liveSel = 0
     }
 
     fun addAddon(a: Addon) {
@@ -578,6 +561,32 @@ class AppData(private val prefs: Prefs) {
         }
     }
 
+    /**
+     * Runs one well-known title through every installed source (Stremio / Nuvio addons, CloudStream plugins, Nuvio
+     * scrapers, Aniyomi extensions) so Source health shows what works right now. Each source reports its own outcome
+     * to [SourceHealth]; nothing is played or cached.
+     */
+    suspend fun testSources() {
+        val movieId = "tt1375666"
+        val movie = CsQuery("Inception", 2010, "movie", 1, 1)
+        val anime = CsQuery("Naruto", 2002, "anime", 1, 1)
+        withTimeoutOrNull(SEARCH_HARD_MS) {
+            coroutineScope {
+                addons.filter { it.supportsStream("movie", movieId) }.forEach { a -> launch { fetchAddon(a, "movie", movieId) } }
+                if (csInstalled.isNotEmpty()) {
+                    launch { try { CsResolver.streams(csHost, movie).collect { } } catch (e: CancellationException) { throw e } catch (_: Throwable) { } }
+                    launch { try { CsResolver.streams(csHost, anime).collect { } } catch (e: CancellationException) { throw e } catch (_: Throwable) { } }
+                }
+                if (nuvioInstalled.isNotEmpty()) launch {
+                    try { NuvioResolver.streams(prefs.appCtx, nuvioHost, tmdbKey, movieId, movie).collect { } } catch (e: CancellationException) { throw e } catch (_: Throwable) { }
+                }
+                if (aniInstalled.isNotEmpty()) launch {
+                    try { AniResolver.streams(aniHost, anime).collect { } } catch (e: CancellationException) { throw e } catch (_: Throwable) { }
+                }
+            }
+        }
+    }
+
     /** A search in progress: its ranked results so far, and whether it has finished. */
     private class SearchSnap(val list: List<Stream>, val done: Boolean)
     private class LiveSearch(val state: MutableStateFlow<SearchSnap>) { var job: Job? = null }
@@ -781,7 +790,7 @@ class AppData(private val prefs: Prefs) {
         lang: StreamLang = StreamLang.ANY
     ): Stream? = coroutineScope {
         val opts = rankOpts
-        val sourceCount = addons.count { it.supportsStream(type, id) } + csInstalled.size
+        val sourceCount = addons.count { it.supportsStream(type, id) } + csInstalled.size + nuvioInstalled.size + aniInstalled.size
         var latest: List<Stream> = emptyList()
         var done = false
         val collector = launch {
@@ -1007,70 +1016,6 @@ class AppData(private val prefs: Prefs) {
             rowsLoading = false
             refreshing = false
         }
-    }
-
-    // Live TV country: "auto" follows the phone (mobile network / SIM / region), "WORLD" shows everything, else a country code.
-    private val livePrefs = prefs.appCtx.getSharedPreferences("reikai_live", Context.MODE_PRIVATE)
-    var liveCountryChoice by mutableStateOf(livePrefs.getString("country", "auto") ?: "auto")
-        private set
-    val detectedCountry: String by lazy { Iptv.detectCountry(prefs.appCtx) }
-
-    /** ISO code of the country whose channels are shown; empty means the whole world. */
-    val liveCountry: String
-        get() = when (liveCountryChoice) { "auto" -> detectedCountry; "WORLD" -> ""; else -> liveCountryChoice }
-
-    fun setLiveCountry(choice: String) {
-        liveCountryChoice = choice
-        livePrefs.edit().putString("country", choice).apply()
-    }
-
-    fun liveSources(): List<LiveSource> {
-        val cc = liveCountry
-        val base = if (cc.isEmpty()) Iptv.categories.map { LiveSource(it.first, Iptv.categoryUrl(it.second)) }
-        else listOf(LiveSource("All channels · ${Iptv.countryName(cc)}", Iptv.countryAllUrl(cc))) +
-            Iptv.categories.map { LiveSource(it.first, Iptv.countryUrl(cc, it.second)) }
-        return base + playlists.map { LiveSource(it.name, it.url) }
-    }
-
-    /** Loads a playlist once, even when several rows ask for it at the same time. */
-    suspend fun loadChannels(url: String) {
-        if (url == LiveSource.FAV || url == LiveSource.ALL || channelCache.containsKey(url) || !channelJobs.add(url)) return
-        try {
-            val list = withTimeoutOrNull(40_000) { Iptv.loadAny(url) }
-            if (list != null) { channelCache[url] = list; channelFailed.remove(url) } else channelFailed[url] = true
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            channelFailed[url] = true
-        } finally {
-            channelJobs.remove(url)
-        }
-    }
-
-    fun channelsOf(src: LiveSource): List<Channel>? = when {
-        src.isFavorites -> favorites.toList()
-        src.isAll -> channelCache.values.flatten().distinctBy { it.url }
-        else -> channelCache[src.url]
-    }
-
-    /** Featured channels for the Live TV hero: a couple of recognisable logos from the busiest categories. */
-    val liveHero: List<Channel>
-        get() {
-            val picks = ArrayList<Channel>()
-            val cc = liveCountry
-            if (cc.isNotEmpty()) return channelCache[Iptv.countryAllUrl(cc)]?.filter { it.logo != null }?.take(6).orEmpty()
-            for (slug in listOf("sports", "entertainment", "news", "movies", "music")) {
-                channelCache[Iptv.categoryUrl(slug)]?.filter { it.logo != null }?.take(2)?.let { picks.addAll(it) }
-            }
-            return picks.distinctBy { it.url }.take(6)
-        }
-
-    fun isFavorite(c: Channel) = favorites.any { it.url == c.url }
-
-    fun toggleFavorite(c: Channel) {
-        val i = favorites.indexOfFirst { it.url == c.url }
-        if (i >= 0) favorites.removeAt(i) else favorites.add(0, c)
-        prefs.writeFavorites(favorites.toList())
     }
 
     //

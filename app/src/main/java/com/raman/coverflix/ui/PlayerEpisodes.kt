@@ -1,5 +1,11 @@
 package com.raman.coverflix.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -21,7 +27,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,7 +75,7 @@ internal class PlayerEpisodes(
 
 private val NoEpisodes = PlayerEpisodes(emptyList(), 0, emptyList(), emptyList(), false) {}
 
-/** Null-safe for movies, live TV and downloads: they get an empty list and no episode buttons. */
+/** Null-safe for movies, live streams and downloads: they get an empty list and no episode buttons. */
 @Composable
 internal fun rememberPlayerEpisodes(ctx: PlayCtx?, data: AppData): PlayerEpisodes {
     if (ctx == null || (ctx.streamType != "series" && ctx.streamType != "anime")) return NoEpisodes
@@ -149,22 +154,26 @@ private fun flatEpisodes(ctx: PlayCtx, data: AppData, prefix: String): PlayerEpi
     ) { picked = it }
 }
 
-/** All episodes over the video: a centred dialog, or a panel on the right (Settings → Player). */
+/** All episodes over the video, in a panel that slides in from the right. */
 @Composable
 internal fun EpisodeBrowser(
-    episodes: PlayerEpisodes, currentId: String, sidePanel: Boolean,
+    visible: Boolean, episodes: PlayerEpisodes, currentId: String,
     onClose: () -> Unit, onPlay: (PlayerEpisode) -> Unit
 ) {
     val cs = MaterialTheme.colorScheme
-    Box(
-        Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f))
-            .scrimClickable { onClose() },
-        contentAlignment = if (sidePanel) Alignment.CenterEnd else Alignment.Center
+    AnimatedVisibility(visible, Modifier.fillMaxSize(), enter = fadeIn(tween(140)), exit = fadeOut(tween(140))) {
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f)).scrimClickable { onClose() })
+    }
+    AnimatedVisibility(
+        visible, Modifier.fillMaxSize(),
+        enter = PlayerMotion.panelEnter,
+        exit = PlayerMotion.panelExit
     ) {
-        val shape = if (sidePanel) RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp) else RoundedCornerShape(24.dp)
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
+        val shape = RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp)
         Column(
-            (if (sidePanel) Modifier.width(380.dp).fillMaxHeight() else Modifier.padding(24.dp).widthIn(max = 640.dp).fillMaxWidth().fillMaxHeight())
-                .clip(shape).background(PlSurface)
+            Modifier.widthIn(max = 380.dp).fillMaxWidth(0.88f).fillMaxHeight()
+                .clip(shape).background(PlSurface.copy(alpha = 0.97f))
                 .scrimClickable { }
         ) {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -212,5 +221,6 @@ internal fun EpisodeBrowser(
                 }
             }
         }
+    }
     }
 }

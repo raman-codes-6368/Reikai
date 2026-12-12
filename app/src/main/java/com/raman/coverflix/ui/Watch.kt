@@ -55,7 +55,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -723,11 +722,11 @@ private fun WatchPage(
                                 if (m.photo != null) AsyncImage(m.photo, m.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                             }
                             Text(
-                                m.name, Modifier.padding(top = 8.dp), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                m.name, Modifier.padding(top = 8.dp), maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis,
                                 textAlign = TextAlign.Center, color = cs.onSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
                             )
-                            if (m.role.isNotBlank()) Text(
-                                m.role, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
+                            Text(
+                                m.role.ifBlank { " " }, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
                                 color = cs.onSurfaceVariant, fontSize = 11.sp
                             )
                         }
@@ -748,7 +747,7 @@ private fun WatchPage(
                                 Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(16.dp)).background(cs.surfaceContainerHigh),
                                 contentScale = ContentScale.Crop
                             )
-                            Text(title.name, Modifier.padding(top = 8.dp), maxLines = 2, overflow = TextOverflow.Ellipsis, color = cs.onSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text(title.name, Modifier.padding(top = 8.dp), maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis, color = cs.onSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                             Text(label, color = cs.onSurfaceVariant, fontSize = 11.sp)
                         }
                     }

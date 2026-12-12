@@ -4,7 +4,7 @@
 
 # Reikai
 
-**Free streaming for movies, series, anime and live TV, in one Material 3 Expressive app for Android phones, tablets and Android TV.**
+**Free streaming for movies, series, anime and manga, in one Material 3 Expressive app for Android phones, tablets and Android TV.**
 
 [![Latest release](https://img.shields.io/github/v/release/raman-codes-6368/Reikai?style=for-the-badge)](https://github.com/raman-codes-6368/Reikai/releases/latest)
 ![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-3DDC84?style=for-the-badge&logo=android&logoColor=white)
@@ -31,7 +31,7 @@
 
 ## What is Reikai?
 
-Reikai is a free, ad-free streaming app for Android. Browse movies, series, anime and live TV channels, press **Play**, and Reikai finds a working stream for you from the sources you add.
+Reikai is a free, ad-free streaming app for Android. Browse movies, series, anime and manga channels, press **Play**, and Reikai finds a working stream for you from the sources you add.
 
 Reikai **does not host, store or upload any media**. It is a player and a catalog browser. Streams come from the addons and CloudStream repositories that you install yourself.
 
@@ -40,9 +40,9 @@ Reikai **does not host, store or upload any media**. It is a player and a catalo
 **Browse**
 - **Movies & Series**: hero carousel, trending, top 10, new releases, popular and more, with genre discovery.
 - **Anime**: trending, this season, upcoming, top rated and movies, with season and franchise pages.
-- **Live TV**: public iptv-org playlists plus your own M3U links, with favourites.
+- **Manga**: a Mihon-compatible reader with extensions (lib 1.4 – 1.7, managed in Settings → Manga), library categories, updates, history, downloads, migration and Mihon backup import.
 - **Free films**: public-domain movies from the Internet Archive that stream in the app.
-- **Search**: one search across movies, series, anime and channels, with history and filters.
+- **Search**: one search across movies, series, anime, with history and filters.
 - **Airing details**: anime seasons show when the next episode airs (day and local time), an airing schedule lists what releases today and through the week, and optional notifications tell you when new episodes are out.
 
 **Watch**
@@ -85,7 +85,31 @@ Reikai **does not host, store or upload any media**. It is a player and a catalo
 
 ---
 
-## What's new in v0.1.5
+## What's new in v0.1.6
+
+### New Manga section in Settings
+- **Manga sources**: browse, pin and configure every installed source.
+- **Manga extensions**: add repositories, then install, update or uninstall extensions.
+- **Manga settings**: reader, library, categories, updates, downloads and backup.
+- The **Manga** tab now focuses on reading: Library, Updates, History, Downloads and search.
+
+### Improved player UI
+- Player panels slide in from the side, with an optional side panel for episodes.
+- Choose which player buttons to show, and whether they have labels.
+- More subtitle options: font, colour, outline, background opacity and position.
+- The original language is marked **(Original)** in the audio list.
+- **Skip intro / recap / outro** buttons for anime and series, when timing data is available.
+- Compact **Episodes** button and haptic feedback on player controls.
+
+### Bug fixes and polish
+- Fixed manga sources failing with `CloudflareInterceptor must be present in default client`.
+- Cloudflare checks for sources are attempted in the background. If one needs a tap, use **Open in WebView**, then **Retry**.
+- Added the app version information that some manga extensions require.
+- Repositories, addons, sources and installed manga extensions now show a chevron so it's clear they open.
+- Removed unused imports and disabled code.
+- Version bumped to 0.1.6 (version code 8).
+
+## v0.1.5
 
 - **Update installer**: the downloaded update can now be installed even when the device has no app-specific external storage.
 - **Network identity**: Reikai now sends its real version in the `User-Agent` of API requests instead of a hard-coded one.
@@ -107,20 +131,13 @@ Reikai **does not host, store or upload any media**. It is a player and a catalo
 
 ---
 
-## Add the CloudStream repository
+## Add a CloudStream repository
 
-Reikai can use CloudStream plugins for extra sources. To add a repository:
+Reikai can use CloudStream plugins for extra sources. Only add repositories that have the right to provide their content.
 
-1. Copy this repository link:
-
-   ```
-   https://raw.githubusercontent.com/phisher98/cloudstream-extensions-phisher/refs/heads/builds/repo.json
-   ```
-
-2. In Reikai open **Profile → Settings → Sources**.
-3. Add a CloudStream repository and paste the link.
-4. Open the repository and tap **Install** (or **Install shown plugins**).
-5. Press Play on any title. Reikai now searches your installed CloudStream sources too.
+1. In Reikai open **Profile → Settings → Sources**.
+2. Under **CloudStream**, paste the repository link and tap **Add**.
+3. Open the repository and tap **Install** on the plugins you want.
 
 You can also add Stremio or Nuvio addons from the same Sources page.
 
@@ -169,3 +186,7 @@ Reikai does not host any media and does not provide streams. You are responsible
 ## Licence
 
 Reikai bundles the CloudStream library, which is licensed under GPL-3.0. Distributed builds must comply with GPL-3.0.
+
+## Manga credits
+
+The manga source API (`eu.kanade.tachiyomi.source`) and the reader / library behaviour are adapted from [Mihon](https://github.com/mihonapp/mihon), Apache License 2.0 (see `MIHON_LICENSE`).

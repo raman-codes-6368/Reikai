@@ -1,7 +1,8 @@
 package eu.kanade.tachiyomi.network
 
 import android.content.Context
-import com.raman.coverflix.cs.CfClearance
+import android.webkit.WebSettings
+import eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor
 import eu.kanade.tachiyomi.network.interceptor.UncaughtExceptionInterceptor
 import eu.kanade.tachiyomi.network.interceptor.UserAgentInterceptor
 import okhttp3.Cache
@@ -17,6 +18,15 @@ class NetworkHelper(private val context: Context) {
 
     val cookieJar = AndroidCookieJar()
 
+    /** The device's own browser identity, so it matches the WebView that solves Cloudflare checks. */
+    private val userAgent: String by lazy {
+        runCatching {
+            WebSettings.getDefaultUserAgent(context)
+                .replace("; wv", "")
+                .replace(Regex("Version/\\d+\\.\\d+ "), "")
+        }.getOrDefault(DEFAULT_USER_AGENT)
+    }
+
     val client: OkHttpClient = OkHttpClient.Builder()
         .cookieJar(cookieJar)
         .connectTimeout(30, TimeUnit.SECONDS)
@@ -25,8 +35,7 @@ class NetworkHelper(private val context: Context) {
         .cache(Cache(File(context.cacheDir, "ani_network_cache"), 5L * 1024 * 1024))
         .addInterceptor(UncaughtExceptionInterceptor())
         .addInterceptor(UserAgentInterceptor(::defaultUserAgentProvider))
-        .addInterceptor(com.lagradost.cloudstream3.network.CloudflareKiller())
-        .addNetworkInterceptor(CfClearance.interceptor)
+        .addInterceptor(CloudflareInterceptor(context, ::defaultUserAgentProvider))
         .build()
 
     /** @deprecated Since extension-lib 1.5 */
@@ -34,7 +43,7 @@ class NetworkHelper(private val context: Context) {
     @Suppress("UNUSED")
     val cloudflareClient: OkHttpClient = client
 
-    fun defaultUserAgentProvider(): String = DEFAULT_USER_AGENT
+    fun defaultUserAgentProvider(): String = userAgent
 
     companion object {
         const val DEFAULT_USER_AGENT =

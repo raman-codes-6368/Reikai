@@ -1,5 +1,6 @@
 package com.raman.coverflix
 
+import android.content.Context
 import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -14,10 +15,17 @@ import com.raman.coverflix.ui.FlixUiPrefs
 import com.raman.coverflix.ui.TrackerSignals
 
 class MainActivity : ComponentActivity() {
+    private var readerKey = 0
+
     companion object {
         /** Foreground activity; CloudStream plugins' Cloudflare solver needs a real window to run its WebView in. */
         @Volatile
         var current: java.lang.ref.WeakReference<android.app.Activity>? = null
+    }
+
+    // The chosen app language is applied to the activity's resources before the first frame.
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(com.raman.coverflix.ui.Lang.wrap(newBase))
     }
 
     override fun onResume() {
@@ -44,6 +52,7 @@ class MainActivity : ComponentActivity() {
         com.raman.coverflix.data.Imdb.init(applicationContext)
         // Release / trending / new-episode alerts: a periodic background check (no-op if already scheduled or turned off).
         com.raman.coverflix.ui.ReleaseNotifier.schedule(applicationContext)
+        com.raman.coverflix.manga.MangaUpdateWorker.schedule(applicationContext)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.TRANSPARENT)
@@ -68,6 +77,16 @@ class MainActivity : ComponentActivity() {
     // TV: a remote press while nothing holds focus (the focused item just went away) is handed to the top screen
     // instead of being lost, so the app never looks frozen to the remote.
     override fun dispatchKeyEvent(event: android.view.KeyEvent): Boolean {
+        // The manga reader takes volume keys / remote arrows while it is open.
+        com.raman.coverflix.ui.ReaderKeys.handler?.let { handler ->
+            val code = event.keyCode
+            if (event.action == android.view.KeyEvent.ACTION_DOWN) {
+                if (handler(code)) { readerKey = code; return true }
+            } else if (readerKey == code && event.action == android.view.KeyEvent.ACTION_UP) {
+                readerKey = 0 // swallow the matching release too, so the volume panel never pops up
+                return true
+            }
+        }
         if (event.action == android.view.KeyEvent.ACTION_DOWN && com.raman.coverflix.ui.FlixLayout.isTv &&
             com.raman.coverflix.ui.isRemoteNavKey(event.keyCode) && !com.raman.coverflix.ui.TvFocus.hasFocus
         ) {

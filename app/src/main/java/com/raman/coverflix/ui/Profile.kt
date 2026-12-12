@@ -46,7 +46,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
@@ -85,7 +84,6 @@ import com.raman.coverflix.data.CsPlugin
 import com.raman.coverflix.data.CsRepo
 import com.raman.coverflix.data.ListStatus
 import com.raman.coverflix.data.TrackerAccount
-import com.raman.coverflix.data.Playlist
 import com.raman.coverflix.data.SourceHealth
 import com.raman.coverflix.data.Title
 import com.raman.coverflix.data.UserProfile
@@ -93,7 +91,7 @@ import kotlinx.coroutines.launch
 
 private const val MAX_PROFILES = 6
 
-private class SettingItem(
+internal class SettingItem(
     val icon: ImageVector, val title: String, val subtitle: String, val tone: Int = 0,
     val value: String? = null, val chevron: Boolean = true, val onClick: () -> Unit
 )
@@ -114,16 +112,17 @@ private fun depthOf(p: String?): Int = when {
     else -> 2
 }
 
-/** Jump straight to a Profile sub-page (used by "Connect account", "Open Sources", "Add playlist"). */
+/** Jump straight to a Profile sub-page (used by "Connect account", "Open Sources", manga settings). */
 fun openProfilePage(page: String?) { ProfileNav.page = page }
 
 /**
  * Profile tab. The profile itself (avatar, who's watching, library) is the root; the gear in its top bar opens
- * Settings, whose sub-pages (accounts, sources, playlists, data, about) open one level further in.
+ * Settings, whose sub-pages (accounts, sources, manga, data, about) open one level further in.
  */
 @Composable
 fun ProfileScreen(
-    data: AppData, onOpen: (Title) -> Unit, onAppearance: () -> Unit = {}, onSwitchProfile: () -> Unit = {}
+    data: AppData, onOpen: (Title) -> Unit, onAppearance: () -> Unit = {}, onSwitchProfile: () -> Unit = {},
+    onManga: (MangaRoute) -> Unit = {}
 ) {
     val page = ProfileNav.page
     // Tabs stay composed while hidden, so only react to Back while this tab is the visible one.
@@ -149,11 +148,15 @@ fun ProfileScreen(
             p == "settings" -> SettingsPage(data, onAppearance, back) { ProfileNav.page = it }
             p == "accounts" -> AccountsPage(data, back)
             p == "sources" -> SourcesPage(data, back) { ProfileNav.page = it }
-            p == "playlists" -> PlaylistsPage(data, back)
+            p == "streaming" -> StreamingPage(data, back)
+            p == "manga" -> MangaSettingsPage(data, back)
+            p == "manga_sources" -> MangaSourcesPage(data, onManga, back)
+            p == "manga_extensions" -> MangaExtensionsScreen(data, back)
             p == "data" -> DataPage(data, back)
             p == "security" -> SecurityPage(data, back)
             p == "privacy" -> PrivacyPage(back)
             p == "player" -> PlayerSettingsPage(back)
+            p == "subtitles" -> SubtitleSettingsPage(back)
             p == "notifications" -> NotificationsPage(back)
             p.startsWith("repo:") -> RepoPage(data, p.removePrefix("repo:").toIntOrNull() ?: -1, back)
             p.startsWith("nuvio:") -> NuvioRepoPage(data, p.removePrefix("nuvio:").toIntOrNull() ?: -1, back)
@@ -175,6 +178,8 @@ private fun SettingsPage(data: AppData, onAppearance: () -> Unit, onBack: (() ->
             val cs = MaterialTheme.colorScheme
             var layoutDialog by remember { mutableStateOf(false) }
             if (layoutDialog) LayoutPickerDialog(onDone = { layoutDialog = false })
+            var languageDialog by remember { mutableStateOf(false) }
+            if (languageDialog) LanguageDialog(onDismiss = { languageDialog = false })
             Row(
                 Modifier.fillMaxWidth().flixCard().padding(16.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -198,13 +203,21 @@ private fun SettingsPage(data: AppData, onAppearance: () -> Unit, onBack: (() ->
                     SettingItem(
                         Ti.Palette, "Appearance", "Accent color, cards and fonts",
                         value = null, onClick = onAppearance
-                    )
+                    ),
+                    SettingItem(
+                        Ti.Language, "Language", "Choose the language Reikai is shown in",
+                        value = languageSummary()
+                    ) { languageDialog = true }
                 ),
                 top = 24.dp, horizontal = 0.dp
             )
             SettingsGroup(
                 "Playback",
-                listOf(SettingItem(Ti.Adjustments, "Player", "Controls, gestures, subtitles, episodes") { onPage("player") }),
+                listOf(
+                    SettingItem(Ti.Adjustments, "Player", "Controls, gestures, buttons, episodes") { onPage("player") },
+                    SettingItem(Ti.Captions, "Subtitles", "Font, colour, background and position") { onPage("subtitles") },
+                    SettingItem(Ti.Bolt, "Streaming", "Auto-resolve, quality and source health") { onPage("streaming") }
+                ),
                 top = 24.dp, horizontal = 0.dp
             )
             NotifyPrefs.init(ctx)
@@ -232,13 +245,18 @@ private fun SettingsPage(data: AppData, onAppearance: () -> Unit, onBack: (() ->
                 "Content & sources",
                 listOf(
                     SettingItem(
-                        Ti.Puzzle, "Sources", "Stremio / Nuvio addons and CloudStream repositories",
-                        value = (data.addons.size + data.csRepos.size).takeIf { it > 0 }?.toString()
-                    ) { onPage("sources") },
-                    SettingItem(
-                        Ti.DeviceTv, "Live TV playlists", "Add your own M3U links",
-                        value = data.playlists.size.takeIf { it > 0 }?.toString()
-                    ) { onPage("playlists") }
+                        Ti.Puzzle, "Sources", "CloudStream, Aniyomi, Nuvio and Stremio",
+                        value = (data.addons.size + data.csRepos.size + data.aniRepos.size + data.nuvioRepos.size).takeIf { it > 0 }?.toString()
+                    ) { onPage("sources") }
+                ),
+                top = 24.dp, horizontal = 0.dp
+            )
+            SettingsGroup(
+                "Manga",
+                listOf(
+                    SettingItem(Ti.LuBook, "Manga sources", "Browse, pin and configure installed sources") { onPage("manga_sources") },
+                    SettingItem(Ti.Puzzle, "Manga extensions", "Repositories, install and update") { onPage("manga_extensions") },
+                    SettingItem(Ti.Adjustments, "Manga settings", "Reader, library, downloads and backup") { onPage("manga") }
                 ),
                 top = 24.dp, horizontal = 0.dp
             )
@@ -269,6 +287,7 @@ private fun SettingsPage(data: AppData, onAppearance: () -> Unit, onBack: (() ->
                 top = 24.dp, horizontal = 0.dp
             )
         }
+        item { SettingsFooter() }
     }
 }
 
@@ -506,7 +525,7 @@ private fun ProfileHome(
 }
 
 @Composable
-private fun PageScaffold(title: String, subtitle: String, onBack: (() -> Unit)?, content: LazyListScope.() -> Unit) {
+internal fun PageScaffold(title: String, subtitle: String, onBack: (() -> Unit)?, content: LazyListScope.() -> Unit) {
     val cs = MaterialTheme.colorScheme
     // TV: settings read as a centred column (like Google TV's), not rows stretched edge to edge of the screen.
     val tv = FlixLayout.isTv
@@ -522,7 +541,7 @@ private fun PageScaffold(title: String, subtitle: String, onBack: (() -> Unit)?,
                 if (onBack != null) GlassIconButton(Ti.ArrowLeft, "Back", onBack, solid = 1f)
                 Column(Modifier.padding(start = if (onBack != null) 14.dp else 4.dp)) {
                     Text(title, style = MaterialTheme.typography.headlineSmall.copy(letterSpacing = (-0.4).sp), fontWeight = FontWeight.Bold)
-                    Text(subtitle, color = cs.mutedText, style = MaterialTheme.typography.labelLarge)
+                    if (subtitle.isNotBlank()) Text(subtitle, color = cs.mutedText, style = MaterialTheme.typography.labelLarge)
                 }
             }
         }
@@ -550,7 +569,7 @@ private fun ListCard(title: String, subtitle: String?, onRemove: () -> Unit) {
 }
 
 @Composable
-private fun InfoCard(text: String) {
+internal fun InfoCard(text: String) {
     val cs = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().flixCard().padding(16.dp),
@@ -571,257 +590,258 @@ private fun clipboardText(ctx: android.content.Context): String? =
 
 @Composable
 private fun SourcesPage(data: AppData, onBack: () -> Unit, onPage: (String) -> Unit) {
-    val cs = MaterialTheme.colorScheme
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    var url by remember { mutableStateOf("") }
-    var busy by remember { mutableStateOf(false) }
-    var msg by remember { mutableStateOf<String?>(null) }
-    var repoUrl by remember { mutableStateOf("") }
-    var repoBusy by remember { mutableStateOf(false) }
-    var repoMsg by remember { mutableStateOf<String?>(null) }
-    var nvUrl by remember { mutableStateOf("") }
-    var nvBusy by remember { mutableStateOf(false) }
-    var nvMsg by remember { mutableStateOf<String?>(null) }
+    var csUrl by remember { mutableStateOf("") }
+    var csBusy by remember { mutableStateOf(false) }
+    var csMsg by remember { mutableStateOf<String?>(null) }
     var anUrl by remember { mutableStateOf("") }
     var anBusy by remember { mutableStateOf(false) }
     var anMsg by remember { mutableStateOf<String?>(null) }
-    PageScaffold("Sources", "${data.addons.size} addons · ${data.csRepos.size + data.nuvioRepos.size + data.aniRepos.size} repositories · ${data.csInstalled.size + data.nuvioInstalled.size + data.aniInstalled.size} plugins installed", onBack) {
-        item { SourceLabel("Playback") }
-        item { PlaybackSettings(data) }
-        item { Box(Modifier.padding(top = 16.dp)) { SourceLabel("Stremio / Nuvio addons") } }
-        item {
-            InfoCard(
-                "Addons add catalogs, streams and subtitles. Direct links and torrents (infoHash results) play in the app. " +
-                        "Paste a manifest.json or stremio:// link. You are responsible for the addons you install."
-            )
-        }
-        items(data.addons.toList().size) { i ->
-            val a = data.addons[i]
-            Column(Modifier.fillMaxWidth().flixCard().padding(16.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            a.name + if (a.version.isNotBlank()) "  v${a.version}" else "", fontWeight = FontWeight.Bold,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis
-                        )
-                        Text(a.base, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
-                    }
-                    FlixChip("Remove", false, { data.removeAddon(a) })
-                }
-                if (a.description.isNotBlank()) Text(
-                    a.description, Modifier.padding(top = 8.dp), maxLines = 3, overflow = TextOverflow.Ellipsis,
-                    color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodySmall
-                )
-                FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    a.resourceLabels.forEach { InfoPill(it, cs.primaryContainer, cs.onPrimaryContainer) }
-                    if (a.catalogs.isNotEmpty()) InfoPill("${a.catalogs.size} catalogs", cs.surfaceContainerHighest, cs.onSurface)
-                    if (a.configurable) FlixChip("Configure", false, { openUrl(ctx, a.base + "/configure") })
-                }
-            }
-        }
-        item {
-            Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                ProfileField(url, { url = it }, "https://…/manifest.json or stremio://…")
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    BouncyButton("Paste", null, { clipboardText(ctx)?.let { url = it.trim() } }, Modifier.weight(1f), filled = false, vPad = 16.dp)
-                    BouncyButton(if (busy) "Installing…" else "Install", Ti.Plus, {
-                        if (!busy && url.isNotBlank()) scope.launch {
-                            busy = true; msg = null
-                            runCatching { Addons.install(url) }
-                                .onSuccess { data.addAddon(it); url = ""; msg = "Installed ${it.name}" }
-                                .onFailure { msg = it.message ?: "Couldn’t install that addon" }
-                            busy = false
-                        }
-                    }, Modifier.weight(1.4f), vPad = 16.dp)
-                }
-                msg?.let { Text(it, color = cs.tertiary, style = MaterialTheme.typography.bodySmall) }
-            }
-        }
-
-        item { Box(Modifier.padding(top = 16.dp)) { SourceLabel("CloudStream repositories") } }
-        item {
-            InfoCard(
-                "Add a repository with its link, a cloudstreamrepo:// link or a short code, then open it and install the plugins you want. " +
-                        "Installed plugins run inside Reikai and are searched for every title when you press Play, next to your Stremio addons. " +
-                        "Plugins are third-party code: only install ones you trust."
-            )
-        }
+    var nvUrl by remember { mutableStateOf("") }
+    var nvBusy by remember { mutableStateOf(false) }
+    var nvMsg by remember { mutableStateOf<String?>(null) }
+    var adUrl by remember { mutableStateOf("") }
+    var adBusy by remember { mutableStateOf(false) }
+    var adMsg by remember { mutableStateOf<String?>(null) }
+    PageScaffold("Sources", "", onBack) {
+        // 1 · CloudStream repositories
+        item { SourceHeader("CloudStream", data.csRepos.size) }
         items(data.csRepos.toList().size) { i ->
-            val r = data.csRepos[i]
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainer)
-                    .bounceClick { onPage("repo:$i") }.padding(start = 18.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(r.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        (data.csInstalledCount(r).takeIf { it > 0 }?.let { "$it installed · " } ?: "") + r.description.ifBlank { r.url },
-                        color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                        style = MaterialTheme.typography.labelSmall
-                    )
-                }
-                FlixChip("Remove", false, { data.removeCsRepo(r) })
-            }
+            val r = data.csRepos.getOrNull(i) ?: return@items
+            SourceRow(r.name, data.csInstalledCount(r).takeIf { it > 0 }?.let { "$it installed" }, { onPage("repo:$i") }) { data.removeCsRepo(r) }
         }
         item {
-            Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                ProfileField(repoUrl, { repoUrl = it }, "Repository link or short code")
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    BouncyButton("Paste", null, { clipboardText(ctx)?.let { repoUrl = it.trim() } }, Modifier.weight(1f), filled = false, vPad = 16.dp)
-                    BouncyButton(if (repoBusy) "Adding…" else "Add repo", Ti.Plus, {
-                        if (!repoBusy && repoUrl.isNotBlank()) scope.launch {
-                            repoBusy = true; repoMsg = null
-                            runCatching { Cloudstream.resolve(repoUrl) }
-                                .onSuccess { data.addCsRepo(it); repoUrl = ""; repoMsg = "Added ${it.name}" }
-                                .onFailure { repoMsg = it.message ?: "Couldn’t read that repository" }
-                            repoBusy = false
-                        }
-                    }, Modifier.weight(1.4f), vPad = 16.dp)
+            SourceAddField(csUrl, { csUrl = it }, "Repository link or code", csBusy, csMsg, { clipboardText(ctx)?.let { csUrl = it.trim() } }) {
+                if (!csBusy && csUrl.isNotBlank()) scope.launch {
+                    csBusy = true; csMsg = null
+                    runCatching { Cloudstream.resolve(csUrl) }
+                        .onSuccess { data.addCsRepo(it); csUrl = ""; csMsg = "Added ${it.name}" }
+                        .onFailure { csMsg = it.message ?: "Couldn’t read that repository" }
+                    csBusy = false
                 }
-                repoMsg?.let { Text(it, color = cs.tertiary, style = MaterialTheme.typography.bodySmall) }
             }
         }
 
-
-        item { Box(Modifier.padding(top = 16.dp)) { SourceLabel("Nuvio plugin repositories") } }
-        item {
-            InfoCard(
-                "Add a Nuvio plugin repository (its manifest.json link or its GitHub link), then open it and install the scrapers you want. " +
-                        "Scrapers are small JavaScript files that run in a sandbox inside Reikai and are searched whenever you press Play. " +
-                        "Plugins are third-party code: only install ones you trust."
-            )
-        }
-        items(data.nuvioRepos.toList().size) { i ->
-            val r = data.nuvioRepos[i]
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainer)
-                    .bounceClick { onPage("nuvio:$i") }.padding(start = 18.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(r.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        (data.nuvioInstalledCount(r).takeIf { it > 0 }?.let { "$it installed · " } ?: "") + r.description.ifBlank { r.url },
-                        color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall
-                    )
-                }
-                FlixChip("Remove", false, { data.removeNuvioRepo(r) })
-            }
-        }
-        item {
-            Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                ProfileField(nvUrl, { nvUrl = it }, "Nuvio manifest.json or repository link")
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    BouncyButton("Paste", null, { clipboardText(ctx)?.let { nvUrl = it.trim() } }, Modifier.weight(1f), filled = false, vPad = 16.dp)
-                    BouncyButton(if (nvBusy) "Adding…" else "Add repo", Ti.Plus, {
-                        if (!nvBusy && nvUrl.isNotBlank()) scope.launch {
-                            nvBusy = true; nvMsg = null
-                            runCatching { com.raman.coverflix.nuvio.NuvioRepos.resolve(nvUrl) }
-                                .onSuccess { data.addNuvioRepo(it); nvUrl = ""; nvMsg = "Added ${it.name}" }
-                                .onFailure { nvMsg = it.message ?: "Couldn’t read that repository" }
-                            nvBusy = false
-                        }
-                    }, Modifier.weight(1.4f), vPad = 16.dp)
-                }
-                nvMsg?.let { Text(it, color = cs.tertiary, style = MaterialTheme.typography.bodySmall) }
-            }
-        }
-
-        item { Box(Modifier.padding(top = 16.dp)) { SourceLabel("Aniyomi extension repositories") } }
-        item {
-            InfoCard(
-                "Add an Aniyomi anime extension repository (its index.min.json link, an aniyomi:// link or user/repo on GitHub), then open it and " +
-                        "install the extensions you want. Extensions run inside Reikai and are searched whenever you press Play. " +
-                        "Extensions are third-party code: only install ones you trust."
-            )
-        }
+        // 2 · Aniyomi extension repositories
+        item { SourceHeader("Aniyomi extensions", data.aniRepos.size) }
         items(data.aniRepos.toList().size) { i ->
-            val r = data.aniRepos[i]
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainer)
-                    .bounceClick { onPage("ani:$i") }.padding(start = 18.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(r.name, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        (data.aniInstalledCount(r).takeIf { it > 0 }?.let { "$it installed · " } ?: "") + r.description.ifBlank { r.url },
-                        color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall
-                    )
-                }
-                FlixChip("Remove", false, { data.removeAniRepo(r) })
-            }
+            val r = data.aniRepos.getOrNull(i) ?: return@items
+            SourceRow(r.name, data.aniInstalledCount(r).takeIf { it > 0 }?.let { "$it installed" }, { onPage("ani:$i") }) { data.removeAniRepo(r) }
         }
         item {
-            Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                ProfileField(anUrl, { anUrl = it }, "Extension repository link")
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    BouncyButton("Paste", null, { clipboardText(ctx)?.let { anUrl = it.trim() } }, Modifier.weight(1f), filled = false, vPad = 16.dp)
-                    BouncyButton(if (anBusy) "Adding…" else "Add repo", Ti.Plus, {
-                        if (!anBusy && anUrl.isNotBlank()) scope.launch {
-                            anBusy = true; anMsg = null
-                            runCatching { com.raman.coverflix.ani.AniRepos.resolve(anUrl) }
-                                .onSuccess { data.addAniRepo(it); anUrl = ""; anMsg = "Added ${it.name}" }
-                                .onFailure { anMsg = it.message ?: "Couldn’t read that repository" }
-                            anBusy = false
-                        }
-                    }, Modifier.weight(1.4f), vPad = 16.dp)
+            SourceAddField(anUrl, { anUrl = it }, "Repository link", anBusy, anMsg, { clipboardText(ctx)?.let { anUrl = it.trim() } }) {
+                if (!anBusy && anUrl.isNotBlank()) scope.launch {
+                    anBusy = true; anMsg = null
+                    runCatching { com.raman.coverflix.ani.AniRepos.resolve(anUrl) }
+                        .onSuccess { data.addAniRepo(it); anUrl = ""; anMsg = "Added ${it.name}" }
+                        .onFailure { anMsg = it.message ?: "Couldn’t read that repository" }
+                    anBusy = false
                 }
-                anMsg?.let { Text(it, color = cs.tertiary, style = MaterialTheme.typography.bodySmall) }
             }
         }
 
-        item { Box(Modifier.padding(top = 16.dp)) { SourceLabel("OpenSubtitles") } }
-        item { OpenSubtitlesSettings() }
+        // 3 · Nuvio plugin repositories
+        item { SourceHeader("Nuvio plugins", data.nuvioRepos.size) }
+        items(data.nuvioRepos.toList().size) { i ->
+            val r = data.nuvioRepos.getOrNull(i) ?: return@items
+            SourceRow(r.name, data.nuvioInstalledCount(r).takeIf { it > 0 }?.let { "$it installed" }, { onPage("nuvio:$i") }) { data.removeNuvioRepo(r) }
+        }
+        item {
+            SourceAddField(nvUrl, { nvUrl = it }, "Manifest or repository link", nvBusy, nvMsg, { clipboardText(ctx)?.let { nvUrl = it.trim() } }) {
+                if (!nvBusy && nvUrl.isNotBlank()) scope.launch {
+                    nvBusy = true; nvMsg = null
+                    runCatching { com.raman.coverflix.nuvio.NuvioRepos.resolve(nvUrl) }
+                        .onSuccess { data.addNuvioRepo(it); nvUrl = ""; nvMsg = "Added ${it.name}" }
+                        .onFailure { nvMsg = it.message ?: "Couldn’t read that repository" }
+                    nvBusy = false
+                }
+            }
+        }
+
+        // 4 · Nuvio / Stremio addons
+        item { SourceHeader("Nuvio / Stremio addons", data.addons.size) }
+        items(data.addons.toList().size) { i ->
+            val a = data.addons.getOrNull(i) ?: return@items
+            SourceRow(
+                a.name, a.version.takeIf { it.isNotBlank() }?.let { "v$it" }, null,
+                extra = if (a.configurable) ({ FlixChip("Configure", false, { openUrl(ctx, a.base + "/configure") }) }) else null
+            ) { data.removeAddon(a) }
+        }
+        item {
+            SourceAddField(adUrl, { adUrl = it }, "manifest.json or stremio:// link", adBusy, adMsg, { clipboardText(ctx)?.let { adUrl = it.trim() } }) {
+                if (!adBusy && adUrl.isNotBlank()) scope.launch {
+                    adBusy = true; adMsg = null
+                    runCatching { Addons.install(adUrl) }
+                        .onSuccess { data.addAddon(it); adUrl = ""; adMsg = "Installed ${it.name}" }
+                        .onFailure { adMsg = it.message ?: "Couldn’t install that addon" }
+                    adBusy = false
+                }
+            }
+        }
     }
 }
 
-/** API key, optional account (higher daily download quota), preferred languages and offline behaviour. */
+/** Small caps section title with a count on the right; the only label the Sources page needs. */
 @Composable
-private fun OpenSubtitlesSettings() {
+private fun SourceHeader(title: String, count: Int) {
     val cs = MaterialTheme.colorScheme
-    val scope = rememberCoroutineScope()
-    var user by remember { mutableStateOf(OpenSubtitles.username) }
-    var pass by remember { mutableStateOf(OpenSubtitles.password) }
-    var msg by remember { mutableStateOf<String?>(null) }
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        InfoCard(
-            "Search and download subtitles from opensubtitles.com in the player (Subtitles → Search OpenSubtitles). " +
-                    "Downloads without an account are limited per day; sign in with your OpenSubtitles account for more."
+    Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            title.uppercase(), Modifier.weight(1f), color = cs.mutedText,
+            style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp
         )
-        ProfileField(user, { user = it }, "Username (optional)")
-        ProfileField(pass, { pass = it }, "Password (optional)")
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            BouncyButton("Save account", null, {
-                OpenSubtitles.updateAccount(user, pass); msg = "Account saved"
-            }, Modifier.weight(1f), filled = false, vPad = 16.dp)
-            BouncyButton("Test sign-in", null, {
-                OpenSubtitles.updateAccount(user, pass)
-                scope.launch { msg = OpenSubtitles.testSignIn() }
-            }, Modifier.weight(1f), vPad = 16.dp)
+        if (count > 0) Text("$count", color = cs.mutedText, style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+/** One repository or addon: its name, how many of its plugins are installed, and Remove. Tapping opens the repo when [onOpen] is set. */
+@Composable
+private fun SourceRow(title: String, detail: String?, onOpen: (() -> Unit)?, extra: (@Composable () -> Unit)? = null, onRemove: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainer)
+            .let { if (onOpen != null) it.bounceClick { onOpen() } else it }
+            .padding(start = 18.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (detail != null) Text(detail, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
         }
-        Column(Modifier.fillMaxWidth().flixCard().padding(horizontal = 16.dp, vertical = 10.dp)) {
-            Text("Languages", fontWeight = FontWeight.Bold)
-            FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                (OpenSubtitles.commonLanguages + OpenSubtitles.languages).distinct().forEach { c ->
-                    FlixChip(c.uppercase(), c in OpenSubtitles.languages, { OpenSubtitles.toggleLanguage(c) })
+        extra?.invoke()
+        Spacer(Modifier.width(6.dp))
+        FlixChip("Remove", false, onRemove)
+    }
+}
+
+/** One input per source type: shows Paste while empty and Add once there is a link. A message appears only after an attempt. */
+@Composable
+private fun SourceAddField(
+    value: String, onChange: (String) -> Unit, hint: String, busy: Boolean, message: String?,
+    onPaste: () -> Unit, onAdd: () -> Unit
+) {
+    val cs = MaterialTheme.colorScheme
+    Column {
+        TextField(
+            value, onChange, Modifier.fillMaxWidth(), singleLine = true,
+            placeholder = { Text(hint) }, shape = RoundedCornerShape(24.dp),
+            trailingIcon = {
+                Box(Modifier.padding(end = 8.dp)) {
+                    if (value.isBlank()) FlixChip("Paste", false, onPaste)
+                    else FlixChip(if (busy) "Adding…" else "Add", true, onAdd)
+                }
+            },
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = cs.surfaceContainerHighest, unfocusedContainerColor = cs.surfaceContainerHighest,
+                focusedIndicatorColor = Color.Transparent, unfocusedIndicatorColor = Color.Transparent
+            )
+        )
+        message?.let { Text(it, Modifier.padding(start = 16.dp, top = 6.dp), color = cs.tertiary, style = MaterialTheme.typography.bodySmall) }
+    }
+}
+
+// ───── Streaming ─────
+
+private class HealthRow(val key: String, val name: String, val rec: SourceHealth.Record?)
+
+/** Every source Reikai knows about, grouped in the same order as the Sources page: plugins and addons you installed plus anything that has been tried. */
+private fun healthGroups(data: AppData): List<Pair<String, List<HealthRow>>> {
+    val all = SourceHealth.all()
+    val prefixes = listOf("CloudStream · " to "CloudStream", "Aniyomi · " to "Aniyomi", "Nuvio · " to "Nuvio plugins")
+    val order = compareByDescending<HealthRow> { it.rec?.plays ?: 0 }.thenBy { it.name.lowercase() }
+    val out = ArrayList<Pair<String, List<HealthRow>>>()
+    for ((prefix, label) in prefixes) {
+        val rows = all.filterKeys { it.startsWith(prefix) }.map { (k, r) -> HealthRow(k, k.removePrefix(prefix), r) }.sortedWith(order)
+        if (rows.isNotEmpty()) out += label to rows
+    }
+    val plugin = prefixes.map { it.first }
+    val addonRows = (data.addons.map { it.name } + all.keys.filter { k -> plugin.none { k.startsWith(it) } })
+        .distinct().map { HealthRow(it, it, all[it]) }.sortedWith(order)
+    if (addonRows.isNotEmpty()) out += "Nuvio / Stremio addons" to addonRows
+    return out
+}
+
+@Composable
+private fun HealthLine(row: HealthRow) {
+    val cs = MaterialTheme.colorScheme
+    val r = row.rec
+    val (label, bg, fg) = when {
+        SourceHealth.isSkippable(row.key) -> Triple("Failing", cs.errorContainer, cs.onErrorContainer)
+        r == null || (r.checkedAt == 0L && r.plays == 0) -> Triple("Untested", cs.surfaceContainerHighest, cs.onSurfaceVariant)
+        r.errors > 0 || r.playFails > 0 -> Triple("Unstable", cs.tertiaryContainer, cs.onTertiaryContainer)
+        r.avgMs > 8_000 -> Triple("Slow", cs.surfaceContainerHighest, cs.onSurface)
+        else -> Triple("Working", cs.primaryContainer, cs.onPrimaryContainer)
+    }
+    Row(Modifier.fillMaxWidth().padding(vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(row.name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+        if (r != null && r.avgMs > 0) Text("%.1fs".format(r.avgMs / 1000.0), color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+        Spacer(Modifier.width(10.dp))
+        InfoPill(label, bg, fg)
+    }
+}
+
+/** Streaming: how Play picks a stream, the quality target and cache, a health check for every source, and subtitles. */
+@Composable
+private fun StreamingPage(data: AppData, onBack: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var tick by remember { mutableIntStateOf(0) } // health is not Compose state: bump to re-read
+    var testing by remember { mutableStateOf(false) }
+    LaunchedEffect(testing) { while (testing) { delay(1_200); tick++ } }
+    val groups = remember(tick, data.addons.size) { healthGroups(data) }
+    PageScaffold("Streaming", "", onBack) {
+        item { SourceHeader("Playback", 0) }
+        item { PlaybackSettings(data) }
+        item {
+            Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 2.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "SOURCE HEALTH", Modifier.weight(1f), color = MaterialTheme.colorScheme.mutedText,
+                    style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp
+                )
+                FlixChip(if (testing) "Testing…" else "Test all", false, {
+                    if (!testing) scope.launch { testing = true; try { data.testSources() } finally { testing = false; tick++ } }
+                })
+                Spacer(Modifier.width(6.dp))
+                FlixChip("Reset", false, { SourceHealth.reset(); data.clearStreamCache(); tick++ })
+            }
+        }
+        groups.forEach { (label, rows) ->
+            item(key = "health:$label") {
+                Column(Modifier.fillMaxWidth().flixCard().padding(horizontal = 16.dp, vertical = 4.dp)) {
+                    Text(
+                        label, Modifier.padding(top = 10.dp, bottom = 2.dp), color = MaterialTheme.colorScheme.primary,
+                        style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold
+                    )
+                    rows.forEach { HealthLine(it) }
                 }
             }
-            SwitchRow("Include hearing-impaired subtitles", "Turn off to hide results with sound descriptions.", OpenSubtitles.includeHearingImpaired) {
-                OpenSubtitles.updateIncludeHearingImpaired(it)
-            }
-            SwitchRow("Add subtitles to offline downloads", "Saves the best match in your first language with the video.", OpenSubtitles.offlineAuto) {
-                OpenSubtitles.updateOfflineAuto(it)
+        }
+        item { SourceHeader("Online subtitles", 0) }
+        item { OnlineSubtitlesSettings() }
+    }
+}
+
+/** Online subtitles: which languages to search and what to include. No account or key is needed. */
+@Composable
+private fun OnlineSubtitlesSettings() {
+    Column(Modifier.fillMaxWidth().flixCard().padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Text("Languages", fontWeight = FontWeight.Bold)
+        FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            (OpenSubtitles.commonLanguages + OpenSubtitles.languages).distinct().forEach { c ->
+                FlixChip(c.uppercase(), c in OpenSubtitles.languages, { OpenSubtitles.toggleLanguage(c) })
             }
         }
-        msg?.let { Text(it, color = cs.tertiary, style = MaterialTheme.typography.bodySmall) }
+        SwitchRow("Include hearing-impaired subtitles", "Turn off to hide results with sound descriptions.", OpenSubtitles.includeHearingImpaired) {
+            OpenSubtitles.updateIncludeHearingImpaired(it)
+        }
+        SwitchRow("Add subtitles to offline downloads", "Saves the best match in your first language with the video.", OpenSubtitles.offlineAuto) {
+            OpenSubtitles.updateOfflineAuto(it)
+        }
     }
 }
 
 @Composable
-private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+internal fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).padding(end = 12.dp)) {
             Text(title, fontWeight = FontWeight.Bold)
@@ -836,7 +856,6 @@ private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChang
 private fun PlaybackSettings(data: AppData) {
     val cs = MaterialTheme.colorScheme
     var tick by remember { mutableIntStateOf(0) } // health / cache are not Compose state: bump to re-read
-    val health = remember(tick) { SourceHealth.all().entries.sortedByDescending { it.value.plays } }
     val cacheMb = remember(tick) { PlayerEngine.cacheBytes() / (1024 * 1024) }
     Column(Modifier.fillMaxWidth().flixCard().padding(horizontal = 16.dp, vertical = 10.dp)) {
         SwitchRow(
@@ -867,35 +886,6 @@ private fun PlaybackSettings(data: AppData) {
                 Text("$cacheMb MB on disk · makes rewinding and recovering from a stall instant", color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
             FlixChip("Clear", false, { PlayerEngine.clearCache(); data.clearStreamCache(); tick++ })
-        }
-        if (health.isNotEmpty()) {
-            Row(Modifier.padding(top = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Source health", Modifier.weight(1f), fontWeight = FontWeight.Bold)
-                FlixChip("Reset", false, { SourceHealth.reset(); data.clearStreamCache(); tick++ })
-            }
-            health.take(12).forEach { (name, r) ->
-                val dead = SourceHealth.isSkippable(name)
-                Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(name, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        buildString {
-                            if (r.plays > 0) append("${r.plays} played")
-                            if (r.avgMs > 0) { if (isNotEmpty()) append(" · "); append("%.1fs".format(r.avgMs / 1000.0)) }
-                        },
-                        color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelSmall
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    when {
-                        dead -> InfoPill("Skipped", cs.errorContainer, cs.onErrorContainer)
-                        r.avgMs > 8_000 -> InfoPill("Slow", cs.surfaceContainerHighest, cs.onSurface)
-                        else -> InfoPill("Healthy", cs.primaryContainer, cs.onPrimaryContainer)
-                    }
-                }
-            }
-            Text(
-                "Sources that keep failing are skipped for 30 minutes, then tried again.",
-                Modifier.padding(top = 8.dp), color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelSmall
-            )
         }
     }
 }
@@ -962,6 +952,11 @@ private fun NotificationsPage(onBack: () -> Unit) {
 }
 
 @Composable
+internal fun SubtitleSettingsPage(onBack: () -> Unit) {
+    PageScaffold("Subtitles", "How captions look on every video", onBack) { subtitleSettingsItems() }
+}
+
+@Composable
 private fun PlayerSettingsPage(onBack: () -> Unit) {
     val p = PlayerPrefs
     val ctx = androidx.compose.ui.platform.LocalContext.current
@@ -971,13 +966,11 @@ private fun PlayerSettingsPage(onBack: () -> Unit) {
                 SwitchRow("Autoplay next episode", "Start the next one when an episode ends.", p.autoNext) { p.updateAutoNext(it) }
                 SwitchRow("Details while paused", "Show the You’re watching card after a few seconds.", p.pauseInfo) { p.updatePauseInfo(it) }
                 SwitchRow("Picture in picture", "Shrink the video into a floating window when you leave the app.", p.autoPip) { p.updateAutoPip(it) }
-                ChoiceRow("Episode browser", listOf(false to "Dialog", true to "Side panel"), p.episodesSidePanel) { p.updateEpisodesSidePanel(it) }
                 ChoiceRow("Hide controls after", listOf(2000 to "2s", 3500 to "3.5s", 5000 to "5s", 8000 to "8s"), p.hideAfterMs) { p.updateHideAfter(it) }
                 ChoiceRow("Seek step", listOf(5, 10, 15, 30).map { it to "${it}s" }, p.seekSeconds) { p.updateSeekSeconds(it) }
                 ChoiceRow("Intro skip button", listOf(0 to "Off", 60 to "60s", 85 to "85s", 90 to "90s"), p.skipSeconds) { p.updateSkipSeconds(it) }
                 ChoiceRow("Default speed", listOf(0.75f, 1f, 1.25f, 1.5f, 2f).map { it to it.toString().removeSuffix(".0") + "×" }, p.speed) { p.updateSpeed(it) }
                 ChoiceRow("Default aspect", listOf(0 to "Fit", 1 to "Zoom", 2 to "Stretch"), p.aspect) { p.updateAspect(it) }
-                ChoiceRow("Subtitle size", listOf(0.04f to "Small", 0.0533f to "Normal", 0.07f to "Large", 0.09f to "Huge"), p.subtitleSize) { p.updateSubtitleSize(it) }
                 val apps = remember { ExternalPlayer.installed(ctx) }
                 ChoiceRow("External player button", listOf("" to "Ask each time") + apps.map { it.packageName to it.label }, p.externalPlayer) { p.updateExternalPlayer(it) }
             }
@@ -988,6 +981,14 @@ private fun PlayerSettingsPage(onBack: () -> Unit) {
                 SwitchRow("Swipe to seek", "Drag sideways across the video.", p.swipeSeek) { p.updateSwipeSeek(it) }
                 SwitchRow("Double-tap to seek", "Double-tap the left or right edge.", p.doubleTapSeek) { p.updateDoubleTapSeek(it) }
                 SwitchRow("Hold for 2× speed", "Press and hold the video.", p.holdSpeed) { p.updateHoldSpeed(it) }
+            }
+        }
+        item {
+            Column(Modifier.fillMaxWidth().flixCard().padding(horizontal = 16.dp, vertical = 10.dp)) {
+                SwitchRow("Button labels", "Show text beside the player’s bottom icons.", p.buttonLabels) { p.updateButtonLabels(it) }
+                PlayerButton.entries.forEach { b ->
+                    SwitchRow(b.label, "Show this button in the player.", p.shows(b)) { p.setShown(b, it) }
+                }
             }
         }
     }
@@ -1525,32 +1526,6 @@ private fun AccountCard(
 }
 
 @Composable
-private fun PlaylistsPage(data: AppData, onBack: () -> Unit) {
-    var name by remember { mutableStateOf("") }
-    var url by remember { mutableStateOf("") }
-    PageScaffold("Live TV playlists", "${data.playlists.size} added", onBack) {
-        item { InfoCard("Free public channels are built in. Add your own M3U playlist links to see them as extra categories in Live TV.") }
-        items(data.playlists.toList().size) { i ->
-            val p = data.playlists[i]
-            ListCard(p.name, p.url) { data.removePlaylist(p) }
-        }
-        item {
-            Column(Modifier.padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Add a playlist", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                ProfileField(name, { name = it }, "Playlist name")
-                ProfileField(url, { url = it }, "https://…/playlist.m3u")
-                BouncyButton("Add playlist", Ti.Plus, {
-                    if (url.startsWith("http", true)) {
-                        data.addPlaylist(Playlist(name.ifBlank { "My playlist" }, url.trim()))
-                        name = ""; url = ""
-                    }
-                }, Modifier.fillMaxWidth(), vPad = 16.dp)
-            }
-        }
-    }
-}
-
-@Composable
 private fun DataPage(data: AppData, onBack: () -> Unit) {
     val ctx = LocalContext.current
     val me = data.activeProfile
@@ -1693,7 +1668,7 @@ private fun AboutPage(onBack: () -> Unit) {
                 Text("Reikai", Modifier.padding(top = 14.dp), style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
                 Text("Version $version", color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
                 Text(
-                    "Movies, series, anime and live TV in one Material 3 Expressive app.",
+                    "Movies, series, anime and manga in one Material 3 Expressive app.",
                     Modifier.padding(top = 12.dp), color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.bodyMedium
                 )
@@ -1736,6 +1711,22 @@ private fun AboutPage(onBack: () -> Unit) {
                             }
                         }
                     }
+                ),
+                top = 12.dp, horizontal = 0.dp
+            )
+        }
+        item {
+            SettingsGroup(
+                "Community",
+                listOf(
+                    SettingItem(
+                        androidx.compose.ui.graphics.vector.ImageVector.vectorResource(com.raman.coverflix.R.drawable.ic_reddit),
+                        "Join our subreddit", "Official community on Reddit · r/ReikaiApp"
+                    ) { openUrl(ctx, CommunityLinks.REDDIT) },
+                    SettingItem(
+                        androidx.compose.ui.graphics.vector.ImageVector.vectorResource(com.raman.coverflix.R.drawable.ic_github),
+                        "Reikai on GitHub", "Source code, releases and issues"
+                    ) { openUrl(ctx, CommunityLinks.GITHUB) }
                 ),
                 top = 12.dp, horizontal = 0.dp
             )
@@ -1787,7 +1778,7 @@ private fun tonePair(tone: Int): Pair<Color, Color> {
 
 /** grouped list: one bordered card per category, hairline dividers between rows, accent-tinted icon chips. */
 @Composable
-private fun SettingsGroup(
+internal fun SettingsGroup(
     label: String, items: List<SettingItem>,
     top: androidx.compose.ui.unit.Dp = 24.dp, horizontal: androidx.compose.ui.unit.Dp = 20.dp
 ) {

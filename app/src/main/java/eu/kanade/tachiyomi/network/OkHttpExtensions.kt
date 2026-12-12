@@ -133,6 +133,13 @@ fun OkHttpClient.newCachelessCallWithProgress(request: Request, listener: Progre
     return progressClient.newCall(request)
 }
 
+/** Mihon 1.6 source API signature; page images are always fetched whole here, so [existingSize] adds a Range header only. */
+fun OkHttpClient.newCachelessCallWithProgress(request: Request, listener: ProgressListener, existingSize: Long): Call =
+    newCachelessCallWithProgress(
+        if (existingSize > 0 && request.header("Range") == null) request.newBuilder().header("Range", "bytes=$existingSize-").build() else request,
+        listener
+    )
+
 inline fun <reified T> Response.parseAs(): T {
     return decodeFromJsonResponse(serializer(), this)
 }

@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -233,7 +232,7 @@ fun ReikaiBootSplash(onFinished: () -> Unit) {
                 style = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.Black, letterSpacing = 9.sp)
             )
             Text(
-                "MOVIES · ANIME · LIVE TV",
+                "MOVIES · ANIME · MANGA",
                 Modifier.padding(top = 10.dp, start = 3.dp).graphicsLayer { alpha = seg(t.value, 0.78f, 1f) },
                 color = Color.White.copy(alpha = 0.45f),
                 style = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 3.sp)

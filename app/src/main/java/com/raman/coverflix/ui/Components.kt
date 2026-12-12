@@ -45,7 +45,6 @@ import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -276,7 +275,7 @@ fun PosterCard(
             }
         }
         Text(
-            t.name, Modifier.padding(top = FlixDims.small, start = 2.dp), maxLines = 2,
+            t.name, Modifier.padding(top = FlixDims.small, start = 2.dp), maxLines = 2, minLines = 2,
             overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
             color = cs.onSurface.copy(alpha = 0.96f)
         )

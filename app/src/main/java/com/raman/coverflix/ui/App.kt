@@ -25,8 +25,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusRestorer
 import androidx.compose.foundation.focusGroup
 import androidx.compose.runtime.derivedStateOf
-import com.raman.coverflix.data.Channel
-import com.raman.coverflix.data.LiveSource
 import com.raman.coverflix.data.MediaCollection
 import kotlinx.coroutines.delay
 import androidx.compose.ui.graphics.Brush
@@ -79,7 +77,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -120,7 +117,7 @@ sealed interface Route {
     data object Downloads : Route
     data class Detail(val title: Title, val resume: Boolean = false) : Route
     data class Collection(val c: MediaCollection) : Route
-    data class Channels(val src: LiveSource) : Route
+    data class Manga(val screen: MangaRoute) : Route
     data class Schedule(val unused: Boolean = true) : Route
 }
 
@@ -168,7 +165,7 @@ private data class Tab(val label: String, val icon: ImageVector?, val iconSolid:
 private val tabs = listOf(
     Tab("Movies", Ti.LuClapperboard, Ti.LuClapperboardFilled),
     Tab("Anime", Ti.LuSparkles, Ti.LuSparklesFilled),
-    Tab("Live TV", Ti.LuTv, Ti.LuTvFilled),
+    Tab("Manga", Ti.LuBook, Ti.LuBookFilled),
     // The last destination is the active profile's avatar in an accent ring; Settings lives in the Profile tab's top bar.
     Tab("Profile", null, null, isProfile = true)
 )
@@ -218,6 +215,10 @@ fun CoverFlixApp() {
         if (watch == null && (c.profile < 0 || c.profile == data.activeProfileId)) {
             watch = WatchSession(c.url, c.title, c.ctx, c.pos, startPaused = true).also { it.mode = WatchMode.MINI }
         }
+    }
+    LaunchedEffect(data.activeProfileId) {
+        com.raman.coverflix.manga.MangaPrefs.init(ctx)
+        com.raman.coverflix.manga.MangaStore.load(ctx, data.activeProfileId)
     }
     val bg = MaterialTheme.colorScheme.background
     var barHidden by remember { mutableStateOf(false) }
@@ -338,10 +339,9 @@ fun CoverFlixApp() {
                     onResume = resumeTitle,
                     onSchedule = { push(Route.Schedule()) },
                     onCollection = { push(Route.Collection(it)) },
-                    onPlayChannel = { ch -> play(ch.url, ch.name, null) },
-                    onSeeAll = { push(Route.Channels(it)) },
+                    onManga = { push(Route.Manga(it)) },
+                    onMangaSources = { goProfile("manga_sources") },
                     onAccounts = { goProfile("accounts") },
-                    onPlaylists = { goProfile("playlists") },
                     onAppearance = { push(Route.Appearance) },
                     onDownloads = { push(Route.Downloads) },
                     onSwitchProfile = { picking = true },
@@ -366,8 +366,19 @@ fun CoverFlixApp() {
                                 onSources = { goProfile("sources") }
                             )
                             is Route.Collection -> TabTheme(e.tab) { CollectionScreen(r.c, data, onBack = { pop() }, onOpen = open) }
-                            is Route.Channels -> TabTheme(2) {
-                                ChannelsScreen(data, r.src, onBack = { pop() }, onPlay = { ch -> play(ch.url, ch.name, null) })
+                            is Route.Manga -> TabTheme(2) {
+                                val openManga = { next: MangaRoute ->
+                                    // Migration finishing replaces the search screen, so Back doesn't return to it.
+                                    if (r.screen is MangaRoute.Search && r.screen.migrateFrom != null) pop()
+                                    push(Route.Manga(next))
+                                }
+                                when (val screen = r.screen) {
+                                    is MangaRoute.Source -> MangaSourceScreen(data, screen, openManga, onBack = { pop() })
+                                    is MangaRoute.Search -> MangaSearchScreen(data, screen, openManga, onBack = { pop() })
+                                    is MangaRoute.Details -> MangaDetailScreen(screen.key, openManga, onBack = { pop() })
+                                    is MangaRoute.Reader -> MangaReaderScreen(screen.key, screen.chapterUrl, onBack = { pop() })
+                                    MangaRoute.Extensions -> MangaExtensionsScreen(data, onBack = { pop() })
+                                }
                             }
                         }
                     }
@@ -380,7 +391,8 @@ fun CoverFlixApp() {
             watch?.let { s ->
                 key(s) {
                     // The mini player stays reachable from the tabs with the remote, so it never blocks focus.
-                    Box(Modifier.fillMaxSize().tvLayer(active = s.mode != WatchMode.MINI && !askLayout, block = false)) {
+                    val reading = (top?.route as? Route.Manga)?.screen is MangaRoute.Reader && s.mode == WatchMode.MINI
+                    Box(Modifier.fillMaxSize().offset(x = if (reading) 10_000.dp else 0.dp).tvLayer(active = s.mode != WatchMode.MINI && !askLayout, block = false)) {
                         WatchOverlay(s, data, miniBottom, onClose = { closeWatch() }, onOpenTitle = { t -> s.mode = WatchMode.MINI; open(t) })
                     }
                 }
@@ -402,7 +414,8 @@ fun CoverFlixApp() {
             data.trackTarget?.let { t ->
                 TrackDialog(data, t, onClose = { data.trackTarget = null }, onConnect = { goProfile("accounts") })
             }
-            if (onboarding) OnboardingScreen(data) { data.completeOnboarding(); onboarding = false; picking = false }
+            if (onboarding && !LangPrefs.chosen) LanguageSelectScreen()
+            else if (onboarding) OnboardingScreen(data) { data.completeOnboarding(); onboarding = false; picking = false }
             else if (picking) WhoIsWatching(data) { picking = false }
             if (booting) ReikaiBootSplash { booting = false }
             if (!booting && !picking && !onboarding && !askLayout) pendingUpdate?.let { ReikaiUpdateDialog(it) { pendingUpdate = null } }
@@ -446,14 +459,14 @@ private fun NavLayer(
 private fun TabsHost(
     data: AppData, tab: Int, onTab: (Int) -> Unit, active: Boolean,
     onOpen: (Title) -> Unit, onResume: (Title) -> Unit, onSchedule: () -> Unit,
-    onCollection: (MediaCollection) -> Unit, onPlayChannel: (Channel) -> Unit,
-    onSeeAll: (LiveSource) -> Unit, onAccounts: () -> Unit, onPlaylists: () -> Unit,
+    onCollection: (MediaCollection) -> Unit, onManga: (MangaRoute) -> Unit,
+    onMangaSources: () -> Unit, onAccounts: () -> Unit,
     onAppearance: () -> Unit, onSwitchProfile: () -> Unit, onDownloads: () -> Unit,
     barHidden: Boolean = false
 ) {
     val homeState = rememberLazyListState()
     val animeState = rememberLazyListState()
-    val liveState = rememberLazyListState()
+    val mangaState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
     val visited = remember { mutableListOf(tab) }
     if (tab !in visited) visited.add(tab)
     val displayed = visited.toList()
@@ -493,8 +506,8 @@ private fun TabsHost(
                                         when (i) {
                                             0 -> HomeScreen(data, homeState, onOpen, onCollection, onDownloads, onResume)
                                             1 -> AnimeScreen(data, animeState, onOpen, onCollection, onAccounts, onDownloads, onResume, onSchedule)
-                                            2 -> LiveScreen(data, liveState, onPlayChannel, onSeeAll, onPlaylists, onDownloads)
-                                            else -> ProfileScreen(data, onOpen, onAppearance, onSwitchProfile)
+                                            2 -> MangaScreen(data, mangaState, onManga, onMangaSources)
+                                            else -> ProfileScreen(data, onOpen, onAppearance, onSwitchProfile, onManga)
                                         }
                                     }
                                 }

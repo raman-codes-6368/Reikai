@@ -6,6 +6,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
+/** Player buttons the viewer may hide (Customize panel, or Settings → Player). */
+enum class PlayerButton(val label: String) {
+    MINIMIZE("Exit full screen"), PIP("Picture in picture"), EXTERNAL("External player"), LOCK("Lock"),
+    SEEK("Skip back / forward"), PREV_NEXT("Previous / next"),
+    EPISODES("Episodes"), SOURCES("Sources"), AUDIO("Audio"), SUBTITLES("Subtitles"), SPEED("Speed"),
+    ASPECT("Aspect"), SLEEP("Sleep timer"), DOWNLOAD("Download"), SKIP_INTRO("Intro skip")
+}
+
 /** The viewer's player choices (device-wide), edited in Settings → Player. */
 object PlayerPrefs {
     private var sp: SharedPreferences? = null
@@ -40,10 +48,27 @@ object PlayerPrefs {
     var episodesSidePanel by mutableStateOf(false)
         private set
 
-    /** Subtitle look. [subColor] is ARGB; [subBg] 0 = none, 1 = soft box, 2 = solid box; [subEdge] 0 none, 1 outline, 2 shadow, 3 raised. */
+    /** Names of the hidden [PlayerButton]s. */
+    var hidden by mutableStateOf(emptySet<String>())
+        private set
+    var buttonLabels by mutableStateOf(false)
+        private set
+    /** How dark the video gets behind the controls, 0..0.6. */
+    var controlsDim by mutableStateOf(0.28f)
+        private set
+
+    /** Subtitle look. [subColor] is opaque ARGB; opacities are 0..1; [subEdge] 0 none, 1 outline, 2 shadow, 3 raised. */
     var subColor by mutableStateOf(0xFFFFFFFF.toInt())
         private set
-    var subBg by mutableStateOf(0)
+    var subTextAlpha by mutableStateOf(1f)
+        private set
+    var subBgColor by mutableStateOf(0xFF000000.toInt())
+        private set
+    var subBgAlpha by mutableStateOf(0f)
+        private set
+    var subEdgeColor by mutableStateOf(0xFF000000.toInt())
+        private set
+    var subFont by mutableStateOf(0)
         private set
     var subEdge by mutableStateOf(1)
         private set
@@ -78,7 +103,15 @@ object PlayerPrefs {
         episodesSidePanel = p.getBoolean("episodes_side", false)
         externalPlayer = p.getString("external_player", "") ?: ""
         subColor = p.getInt("sub_color", 0xFFFFFFFF.toInt())
-        subBg = p.getInt("sub_bg", 0)
+        subBgColor = p.getInt("sub_bg_color", 0xFF000000.toInt())
+        // The old None / Soft / Solid choice carries over as an opacity.
+        subBgAlpha = p.getFloat("sub_bg_alpha", when (p.getInt("sub_bg", 0)) { 1 -> 0.6f; 2 -> 1f; else -> 0f })
+        subTextAlpha = p.getFloat("sub_text_alpha", 1f)
+        subEdgeColor = p.getInt("sub_edge_color", 0xFF000000.toInt())
+        subFont = p.getInt("sub_font", 0)
+        hidden = p.getStringSet("hidden_buttons", null)?.toSet() ?: emptySet()
+        buttonLabels = p.getBoolean("button_labels", false)
+        controlsDim = p.getFloat("controls_dim", 0.28f)
         subEdge = p.getInt("sub_edge", 1)
         subBold = p.getBoolean("sub_bold", false)
         subPos = p.getFloat("sub_pos", 0.08f)
@@ -104,13 +137,30 @@ object PlayerPrefs {
     fun updateExternalPlayer(v: String) { externalPlayer = v; save { putString("external_player", v) } }
     fun updateEpisodesSidePanel(v: Boolean) { episodesSidePanel = v; save { putBoolean("episodes_side", v) } }
     fun updateSubColor(v: Int) { subColor = v; save { putInt("sub_color", v) } }
-    fun updateSubBg(v: Int) { subBg = v; save { putInt("sub_bg", v) } }
+    fun updateSubBgColor(v: Int) { subBgColor = v; save { putInt("sub_bg_color", v) } }
+    fun updateSubBgAlpha(v: Float) { subBgAlpha = v; save { putFloat("sub_bg_alpha", v) } }
+    fun updateSubTextAlpha(v: Float) { subTextAlpha = v; save { putFloat("sub_text_alpha", v) } }
+    fun updateSubEdgeColor(v: Int) { subEdgeColor = v; save { putInt("sub_edge_color", v) } }
+    fun updateSubFont(v: Int) { subFont = v; save { putInt("sub_font", v) } }
+    fun shows(b: PlayerButton) = b.name !in hidden
+    fun setShown(b: PlayerButton, shown: Boolean) {
+        hidden = if (shown) hidden - b.name else hidden + b.name
+        val copy = HashSet(hidden)
+        save { putStringSet("hidden_buttons", copy) }
+    }
+    fun updateButtonLabels(v: Boolean) { buttonLabels = v; save { putBoolean("button_labels", v) } }
+    fun updateControlsDim(v: Float) { controlsDim = v; save { putFloat("controls_dim", v) } }
+    fun resetControls() {
+        hidden.toList().forEach { setShown(PlayerButton.valueOf(it), true) }
+        updateButtonLabels(false); updateControlsDim(0.28f)
+    }
     fun updateSubEdge(v: Int) { subEdge = v; save { putInt("sub_edge", v) } }
     fun updateSubBold(v: Boolean) { subBold = v; save { putBoolean("sub_bold", v) } }
     fun updateSubPos(v: Float) { subPos = v; save { putFloat("sub_pos", v) } }
     fun updateAutoPip(v: Boolean) { autoPip = v; save { putBoolean("auto_pip", v) } }
     fun resetSubtitleStyle() {
-        updateSubColor(0xFFFFFFFF.toInt()); updateSubBg(0); updateSubEdge(1); updateSubBold(false)
+        updateSubColor(0xFFFFFFFF.toInt()); updateSubBgAlpha(0f); updateSubEdge(1); updateSubBold(false)
+        updateSubTextAlpha(1f); updateSubBgColor(0xFF000000.toInt()); updateSubEdgeColor(0xFF000000.toInt()); updateSubFont(0)
         updateSubPos(0.08f); updateSubtitleSize(0.0533f)
     }
 }

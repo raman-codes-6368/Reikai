@@ -47,7 +47,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -649,12 +648,12 @@ fun DetailScreen(
                                         )
                                     }
                                     Text(
-                                        member.name, Modifier.padding(top = 8.dp), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                        member.name, Modifier.padding(top = 8.dp), maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis,
                                         textAlign = TextAlign.Center, color = cs.onSurface,
                                         style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold
                                     )
-                                    if (member.role.isNotBlank()) Text(
-                                        member.role, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    Text(
+                                        member.role.ifBlank { " " }, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                         textAlign = TextAlign.Center, color = cs.onSurfaceVariant,
                                         style = MaterialTheme.typography.labelSmall
                                     )
@@ -674,7 +673,7 @@ fun DetailScreen(
                                     Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(16.dp)).background(cs.surfaceContainerHigh),
                                     contentScale = ContentScale.Crop
                                 )
-                                Text(title.name, Modifier.padding(top = 8.dp), maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
+                                Text(title.name, Modifier.padding(top = 8.dp), maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
                                 Text(label, color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
                             }
                         }

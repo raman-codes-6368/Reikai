@@ -118,7 +118,7 @@ object DownloadStore {
                 val (request, subs) = withContext(Dispatchers.IO) {
                     val id = "${play.title.key}|${play.videoId}"
                     val (mime, keys) = inspect(url, headers)
-                    // Saving a title for offline: also keep the best OpenSubtitles match in the viewer's first language.
+                    // Saving a title for offline: also keep the best online-subtitle match in the viewer's first language.
                     val online = runCatching { OpenSubtitles.bestForOffline(play) }.getOrNull()
                     val subs = saveSubtitles(app, id, play.subtitles + listOfNotNull(online), headers)
                     val meta = Meta(play.title, play.videoId, play.label, play.episode, headers, subs)
@@ -200,7 +200,7 @@ object DownloadStore {
                 val ext = listOf("vtt", "ass", "ssa", "ttml", "xml").firstOrNull { path.endsWith(".$it") } ?: "srt"
                 val file = File(dir, "$i.$ext")
                 if (s.url.startsWith("file:", true)) {
-                    // A subtitle already on this phone (downloaded from OpenSubtitles): copy it next to the video.
+                    // A subtitle already on this phone (downloaded from online subtitles): copy it next to the video.
                     File(Uri.parse(s.url).path ?: return@runCatching null).copyTo(file, overwrite = true)
                 } else {
                     get(s.url, headers).use { res -> file.outputStream().use { res.body.byteStream().copyTo(it) } }

@@ -67,7 +67,7 @@ object PlayerEngine {
             .apply { if (headers.none { it.key.equals("User-Agent", true) }) setUserAgent(PlaybackNet.UA) }
             .setDefaultRequestProperties(headers)
         val upstream = DefaultDataSource.Factory(context, http)
-        // Cache only on-demand video. The local torrent server is already on disk, and live TV has no ctx.
+        // Cache only on-demand video. The local torrent server is already on disk, and live streams have no ctx.
         val disk = if (ctx != null && !isLoopback(url)) diskCache(context) else null
         val streamed: DataSource.Factory = if (disk == null) upstream
         else CacheDataSource.Factory().setCache(disk).setUpstreamDataSourceFactory(upstream)

@@ -124,8 +124,10 @@ dependencies {
     implementation("io.reactivex:rxjava:1.3.8")
     implementation("org.jsoup:jsoup:1.22.2")
     implementation("androidx.preference:preference-ktx:1.2.1")
-    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
-    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json-okio:1.9.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-json-okio:1.13.0")
+    // Manga (Mihon) extensions: protobuf extension-store indexes and Mihon backup import
+    implementation("org.jetbrains.kotlinx:kotlinx-serialization-protobuf:1.13.0")
 }
 
 tasks.configureEach {

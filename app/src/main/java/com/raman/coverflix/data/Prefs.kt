@@ -151,16 +151,6 @@ class Prefs(ctx: Context) {
         sp.edit().putString("addons", a.toString()).apply()
     }
 
-    fun readPlaylists(): List<Playlist> = runCatching {
-        val a = JSONArray(sp.getString("playlists", "[]"))
-        (0 until a.length()).map { a.getJSONObject(it).let { o -> Playlist(o.getString("name"), o.getString("url")) } }
-    }.getOrDefault(emptyList())
-
-    fun writePlaylists(list: List<Playlist>) {
-        val a = JSONArray()
-        list.forEach { a.put(JSONObject().put("name", it.name).put("url", it.url)) }
-        sp.edit().putString("playlists", a.toString()).apply()
-    }
 
     fun readRow(name: String): Pair<Long, List<Title>>? = runCatching {
         val o = JSONObject(sp.getString("row:$name", null) ?: return null)
@@ -284,19 +274,6 @@ class Prefs(ctx: Context) {
         get() = sp.getInt("auth_profile", 0)
         set(v) = sp.edit().putInt("auth_profile", v).apply()
 
-    fun readFavorites(): List<Channel> = runCatching {
-        val a = JSONArray(sp.getString(pk("favchannels"), "[]"))
-        (0 until a.length()).map {
-            val o = a.getJSONObject(it)
-            Channel(o.getString("name"), o.str("logo"), o.optString("group"), o.getString("url"))
-        }
-    }.getOrDefault(emptyList())
-
-    fun writeFavorites(list: List<Channel>) {
-        val a = JSONArray()
-        list.forEach { a.put(JSONObject().put("name", it.name).put("logo", it.logo ?: JSONObject.NULL).put("group", it.group).put("url", it.url)) }
-        sp.edit().putString(pk("favchannels"), a.toString()).apply()
-    }
 
     fun readCsRepos(): List<CsRepo> = runCatching {
         val a = JSONArray(sp.getString("cs_repos", "[]"))

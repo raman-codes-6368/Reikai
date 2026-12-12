@@ -90,20 +90,25 @@ object AniResolver {
             if (q.kind != "movie" && q.season > 1) add("${q.name} Season ${q.season}")
             add(q.name)
         }
+        var answered = false
+        var threw = false
         for (query in queries) {
             val page = withTimeoutOrNull(SEARCH_MS) {
                 try {
                     val filters = try { src.getFilterList() } catch (_: Throwable) { AnimeFilterList() }
-                    src.getSearchAnime(1, query, filters)
+                    src.getSearchAnime(1, query, filters).also { answered = true }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Throwable) {
+                    threw = true
                     null
                 }
             } ?: continue
             val best = page.animes.map { it to score(it.title, q) }.filter { it.second >= 0.8 }.maxByOrNull { it.second }?.first
             if (best != null) return best
         }
+        // Never got an answer: the source is down or the extension is broken, not just missing this title.
+        if (!answered && threw) throw IllegalStateException("${src.name} could not search")
         return null
     }
 

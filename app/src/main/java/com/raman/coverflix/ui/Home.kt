@@ -67,7 +67,6 @@ import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -100,7 +99,7 @@ import com.raman.coverflix.data.kindLabel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
-/** Shared "hero + rows" page used by Movies, Anime and Live TV: stretchy hero on top, rows below, glass top bar. */
+/** Shared "hero + rows" page used by Movies and Anime: stretchy hero on top, rows below, glass top bar. */
 @Composable
 fun HeroFeed(
     listState: LazyListState,
@@ -229,7 +228,7 @@ fun HomeScreen(
 }
 
 /**
- * The one tab title style (Movies, Anime, Live TV, Profile), Otavue-style: heavy white lettering with two thin red
+ * The one tab title style (Movies, Anime, Manga, Profile), Otavue-style: heavy white lettering with two thin red
  * brush strokes — a blade slashing up through the first letter and a tapered swoosh under the rest, both drawn
  * behind the text. Both strokes are drawn in quickly when the title appears.
  */

@@ -35,6 +35,7 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
+        android:localeConfig="@xml/locales_config"
         android:usesCleartextTraffic="true"
         android:theme="@style/Theme.CoverFlix">
 
@@ -63,6 +64,11 @@
                 <data android:scheme="coverflix" android:host="mal" />
             </intent-filter>
         </activity>
+
+        <activity
+            android:name=".ui.MangaWebViewActivity"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode"
+            android:exported="false" />
 
         <service
             android:name=".ui.FlixDownloadService"

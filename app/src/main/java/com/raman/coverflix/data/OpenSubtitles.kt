@@ -12,7 +12,7 @@ import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 
-/** One OpenSubtitles search hit (one downloadable subtitle file). */
+/** One online-subtitle search hit (one downloadable subtitle file). */
 data class OsSubtitle(
     val fileId: Long,
     val language: String,
@@ -34,11 +34,10 @@ data class OsQuery(
 )
 
 /**
- * OpenSubtitles.com REST API v1 (https://api.opensubtitles.com/api/v1): search, download and keep subtitles on disk.
- *
- * Search needs only the API key. Downloads work without an account within the free anonymous quota; signing in with an
- * OpenSubtitles username and password (Settings → Sources → OpenSubtitles) raises the daily quota. Downloaded files are
- * kept in the app's private storage and handed to the player as file:// subtitle tracks.
+ * Online subtitles, served by the OpenSubtitles.com REST API v1 (https://api.opensubtitles.com/api/v1): search,
+ * download and keep subtitles on disk. No account is needed: the app carries several API keys and moves on to the
+ * next one when a key is rejected or has used up its quota ([withKey]). Downloaded files are kept in the app's
+ * private storage and handed to the player as file:// subtitle tracks.
  */
 object OpenSubtitles {
     private const val PREFS = "coverflix_opensubs"
@@ -48,12 +47,6 @@ object OpenSubtitles {
     private var sp: SharedPreferences? = null
     private lateinit var app: Context
 
-    var apiKey by mutableStateOf("")
-        private set
-    var username by mutableStateOf("")
-        private set
-    var password by mutableStateOf("")
-        private set
     /** Language codes the search asks for, most wanted first (ISO 639-1, "pt-br" and "zh-cn" style variants). */
     var languages by mutableStateOf(listOf("en"))
         private set
@@ -65,25 +58,62 @@ object OpenSubtitles {
         if (sp != null) return
         app = context.applicationContext
         val p = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).also { sp = it }
-        apiKey = BuildConfig.OPENSUBTITLES_API_KEY
-        p.edit().remove("key").apply() // a key typed in an older version is no longer used
-        username = p.getString("user", "").orEmpty()
-        password = p.getString("pass", null)?.let { TokenStore.decrypt(it) }.orEmpty()
+        // Sign-in was removed: forget anything an older version saved.
+        p.edit().remove("key").remove("user").remove("pass").remove("token").remove("token_exp").remove("base").apply()
         languages = p.getString("langs", "en").orEmpty().split(',').map { it.trim().lowercase() }.filter { it.isNotBlank() }.ifEmpty { listOf("en") }
         includeHearingImpaired = p.getBoolean("hi", true)
         offlineAuto = p.getBoolean("offline", true)
     }
 
-    val configured: Boolean get() = apiKey.isNotBlank()
-    val signedIn: Boolean get() = username.isNotBlank() && password.isNotBlank()
+    val configured: Boolean get() = keys.isNotEmpty()
 
+    // ───── API keys ─────
 
-    fun updateAccount(user: String, pass: String) {
-        username = user.trim(); password = pass
-        // A new login invalidates the cached token.
-        sp?.edit()?.putString("user", username)
-            ?.putString("pass", if (pass.isBlank()) "" else TokenStore.encrypt(pass).orEmpty())
-            ?.remove("token")?.remove("token_exp")?.remove("base")?.apply()
+    /** Every key the app may use, in order: a key from the build first (if any), then the built-in ones. */
+    private val keys: List<String> by lazy {
+        (listOf(BuildConfig.OPENSUBTITLES_API_KEY) + OpenSubtitlesKeys.ALL).map { it.trim() }.filter { it.isNotBlank() }.distinct()
+    }
+
+    /** Index of the key that last worked; the next request starts with it. */
+    @Volatile private var lastGood = 0
+
+    private fun restKey(op: String, key: String) = "rest_${op}_${key.takeLast(8)}"
+    private fun restUntil(op: String, key: String): Long = sp?.getLong(restKey(op, key), 0L) ?: 0L
+    private fun rest(op: String, key: String, ms: Long) {
+        sp?.edit()?.putLong(restKey(op, key), System.currentTimeMillis() + ms)?.apply()
+    }
+
+    /**
+     * Runs [call] with an API key. A key that is rejected (401 / 403), out of daily downloads (406) or rate-limited
+     * (429) is put aside for a while and the next key is tried, one after another, until one answers. Any other
+     * error (no network, server trouble, a bad request) is reported straight away: another key would not help.
+     * [op] keeps search and download limits apart, since a key can be out of downloads and still search fine.
+     */
+    private suspend fun <T> withKey(op: String, call: suspend (String) -> T): T {
+        val all = keys
+        if (all.isEmpty()) throw IllegalStateException("Online subtitles aren’t available right now")
+        val start = lastGood.coerceIn(0, all.lastIndex)
+        val ordered = all.indices.map { all[(start + it) % all.size] }
+        val now = System.currentTimeMillis()
+        // When every key is resting, try them anyway instead of failing outright.
+        val order = ordered.filter { restUntil(op, it) <= now }.ifEmpty { ordered }
+        var last: HttpException? = null
+        for (key in order) {
+            try {
+                val result = call(key)
+                lastGood = all.indexOf(key)
+                return result
+            } catch (e: HttpException) {
+                when (e.code) {
+                    401, 403 -> rest(op, key, 6 * 3_600_000L)
+                    406 -> rest(op, key, 12 * 3_600_000L)
+                    429 -> rest(op, key, 2 * 60_000L)
+                    else -> throw IllegalStateException(friendly(e))
+                }
+                last = e
+            }
+        }
+        throw IllegalStateException(last?.let { friendly(it) } ?: "Online subtitles aren’t available right now")
     }
 
     fun updateLanguages(v: List<String>) {
@@ -135,17 +165,14 @@ object OpenSubtitles {
         )
     }
 
-    private fun base(): String = sp?.getString("base", null)?.takeIf { it.isNotBlank() }?.let { "https://$it/api/v1" } ?: "https://$HOST/api/v1"
+    private fun base(): String = "https://$HOST/api/v1"
 
-    private fun headers(token: String? = null): Map<String, String> {
-        val h = linkedMapOf("Api-Key" to apiKey, "User-Agent" to USER_AGENT, "Accept" to "application/json")
-        if (!token.isNullOrBlank()) h["Authorization"] = "Bearer $token"
-        return h
-    }
+    private fun headers(key: String): Map<String, String> =
+        linkedMapOf("Api-Key" to key, "User-Agent" to USER_AGENT, "Accept" to "application/json")
 
-    /** Searches OpenSubtitles. Results are ordered by what most viewers downloaded, trusted uploaders first. */
+    /** Searches online subtitles. Results are ordered by what most viewers downloaded, trusted uploaders first. */
     suspend fun search(q: OsQuery, languages: List<String> = this.languages): List<OsSubtitle> {
-        require(configured) { "Add an OpenSubtitles API key in Settings → Sources" }
+        require(configured) { "Online subtitles aren’t available right now" }
         val p = sortedMapOf<String, String>()
         if (q.isEpisode) {
             if (q.imdbId != null) p["parent_imdb_id"] = q.imdbId.removePrefix("tt").trimStart('0') else p["query"] = q.title
@@ -160,7 +187,7 @@ object OpenSubtitles {
         p["languages"] = languages.joinToString(",").lowercase()
         if (!includeHearingImpaired) p["hearing_impaired"] = "exclude"
         val qs = p.entries.joinToString("&") { "${it.key}=${Http.enc(it.value)}" }
-        val body = fetch("${base()}/subtitles?$qs")
+        val body = withKey("search") { key -> Http.get("${base()}/subtitles?$qs", 20_000, headers(key)) }
         val data = JSONObject(body).optJSONArray("data") ?: return emptyList()
         val out = ArrayList<OsSubtitle>()
         for (i in 0 until data.length()) {
@@ -221,14 +248,14 @@ object OpenSubtitles {
      */
     suspend fun download(s: OsSubtitle): SubtitleTrack {
         cachedTrack(s)?.let { return it }
-        require(configured) { "Add an OpenSubtitles API key in Settings → Sources" }
+        require(configured) { "Online subtitles aren’t available right now" }
         val file = fileFor(s.fileId)
         file.parentFile?.mkdirs()
         val link = requestLink(s.fileId)
         try {
             Http.download(link, file)
         } catch (e: HttpException) {
-            throw IllegalStateException("OpenSubtitles couldn’t send that file (HTTP ${e.code})")
+            throw IllegalStateException("Couldn’t download that subtitle (HTTP ${e.code})")
         }
         return track(s, file)
     }
@@ -237,69 +264,25 @@ object OpenSubtitles {
 
     private fun track(s: OsSubtitle, f: File): SubtitleTrack {
         val lang = s.language.substringBefore('-').lowercase()
-        return SubtitleTrack(Uri.fromFile(f).toString(), lang, "${languageName(s.language)} · OpenSubtitles")
+        return SubtitleTrack(Uri.fromFile(f).toString(), lang, "${languageName(s.language)} · Online")
     }
 
     private suspend fun requestLink(fileId: Long): String {
         val body = JSONObject().put("file_id", fileId).put("sub_format", "srt").toString()
-        var token = if (signedIn) runCatching { ensureToken(false) }.getOrNull() else null
-        var retried = false
-        while (true) {
-            try {
-                val r = JSONObject(Http.postJson("${base()}/download", body, 20_000, headers(token)))
-                val link = r.optString("link")
-                if (link.startsWith("http")) return link
-                throw IllegalStateException(r.optString("message").ifBlank { "OpenSubtitles returned no download link" })
-            } catch (e: HttpException) {
-                if (e.code == 401 && signedIn && !retried) { // token expired: sign in again once
-                    retried = true
-                    token = ensureToken(true)
-                    continue
-                }
-                throw IllegalStateException(friendly(e))
-            }
+        return withKey("download") { key ->
+            val r = JSONObject(Http.postJson("${base()}/download", body, 20_000, headers(key)))
+            // A 200 without a link is how a key that used up its downloads sometimes answers: treat it like a 406 and rotate.
+            r.optString("link").takeIf { it.startsWith("http") } ?: throw HttpException(406, r.toString())
         }
-    }
-
-    private suspend fun ensureToken(force: Boolean): String? {
-        if (!signedIn) return null
-        val p = sp ?: return null
-        val cached = p.getString("token", null)?.let { TokenStore.decrypt(it) }
-        if (!force && !cached.isNullOrBlank() && System.currentTimeMillis() < p.getLong("token_exp", 0L)) return cached
-        val login = JSONObject().put("username", username).put("password", password).toString()
-        val r = try {
-            JSONObject(Http.postJson("https://$HOST/api/v1/login", login, 20_000, headers()))
-        } catch (e: HttpException) {
-            throw IllegalStateException(if (e.code == 401 || e.code == 403) "OpenSubtitles rejected that username or password" else friendly(e))
-        }
-        val token = r.optString("token").takeIf { it.isNotBlank() } ?: throw IllegalStateException("OpenSubtitles sign-in failed")
-        val host = r.optString("base_url").removePrefix("https://").removePrefix("http://").trimEnd('/')
-        p.edit().putString("token", TokenStore.encrypt(token).orEmpty())
-            .putLong("token_exp", System.currentTimeMillis() + 22 * 3_600_000L)
-            .putString("base", host).apply()
-        return token
-    }
-
-    /** Checks the saved username and password; returns a one-line result for the settings page. */
-    suspend fun testSignIn(): String {
-        if (!signedIn) return "Enter your OpenSubtitles username and password first"
-        return try { ensureToken(true); "Signed in to OpenSubtitles" } catch (e: Exception) { e.message ?: "Sign-in failed" }
-    }
-
-    private suspend fun fetch(url: String): String = try {
-        Http.get(url, 20_000, headers(if (signedIn) runCatching { ensureToken(false) }.getOrNull() else null))
-    } catch (e: HttpException) {
-        throw IllegalStateException(friendly(e))
     }
 
     private fun friendly(e: HttpException): String {
         val msg = runCatching { JSONObject(e.body).optString("message") }.getOrNull().orEmpty()
         return when (e.code) {
-            401 -> msg.ifBlank { "OpenSubtitles needs you to sign in (Settings → Sources → OpenSubtitles)" }
-            403 -> "OpenSubtitles rejected the API key"
-            406 -> msg.ifBlank { "Daily OpenSubtitles download limit reached. Sign in to your account for more downloads." }
-            429 -> "OpenSubtitles is busy, try again in a moment"
-            else -> msg.ifBlank { "OpenSubtitles error (HTTP ${e.code})" }
+            401, 403 -> "Online subtitles aren’t available right now"
+            406 -> "Today’s online subtitle downloads are used up. Try again later."
+            429 -> "Online subtitles are busy, try again in a moment"
+            else -> msg.ifBlank { "Online subtitles error (HTTP ${e.code})" }
         }
     }
 }

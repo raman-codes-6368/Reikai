@@ -1,6 +1,17 @@
 package com.raman.coverflix.ui
 
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -62,6 +73,8 @@ import com.raman.coverflix.data.Addons
 import com.raman.coverflix.data.Archive
 import com.raman.coverflix.data.Jikan
 import com.raman.coverflix.data.Kind
+import com.raman.coverflix.data.MangaMeta
+import com.raman.coverflix.data.toTitle
 import com.raman.coverflix.data.Title
 import com.raman.coverflix.data.Tmdb
 import com.raman.coverflix.data.softLoad
@@ -73,10 +86,61 @@ import kotlinx.coroutines.withTimeoutOrNull
 private class Src(val name: String, val load: suspend () -> List<Title>)
 
 /** Which tab a search belongs to: it only searches that tab's content and says so in the hint. */
-enum class SearchScope(val hint: String, val filters: List<String>) {
-    MOVIES("Search movies", listOf("All", "Movies", "Series", "Free")),
-    ANIME("Search anime", listOf("All"))
+enum class SearchScope(val hint: String) {
+    MOVIES("Search movies"),
+    ANIME("Search anime"),
+    MANGA("Search manga")
 }
+
+private enum class SortBy(val label: String) { DEFAULT("Default"), RATING("Rating"), TITLE("Title"), NEWEST("Newest") }
+
+/** Everything the filter sheet can change. [type] is the content type (movies) or the format (anime). */
+private data class SearchFilters(
+    val sort: SortBy = SortBy.DEFAULT,
+    val type: String = "All",
+    val status: String = "All",
+    val season: String = "All"
+) { val active: Boolean get() = this != SearchFilters() }
+
+private val AnimeFormats = listOf("All", "TV", "Movie", "ONA", "OVA", "TV Short", "Special")
+private val AnimeStatuses = listOf("All", "Airing", "Completed", "Not Yet Released", "Cancelled")
+private val AnimeSeasons = listOf("All", "Winter", "Spring", "Summer", "Fall")
+private val MangaFormats = listOf("All", "Manga", "Manhwa", "Manhua", "Novel", "One-shot")
+private val MangaStatuses = listOf("All", "Publishing", "Completed", "Upcoming", "Cancelled")
+private val MovieTypes = listOf("All", "Movies", "Series", "Free")
+
+private fun passes(t: Title, f: SearchFilters, scope: SearchScope): Boolean {
+    if (scope == SearchScope.MOVIES) return when (f.type) {
+        "Movies" -> t.kind == Kind.MOVIE
+        "Series" -> t.kind == Kind.SERIES
+        "Free" -> t.kind == Kind.FREE
+        else -> true
+    }
+    if (f.type != "All") {
+        val fmt = t.extra.substringBefore(" • ").trim()
+        if (!fmt.equals(if (f.type == "TV Short") "Short" else f.type, ignoreCase = true)) return false
+    }
+    if (f.status != "All") {
+        val want = when (f.status) { "Airing", "Publishing" -> "Ongoing"; "Completed" -> "Completed"; "Not Yet Released" -> "Upcoming"; else -> "Canceled" }
+        if (t.status != want) return false
+    }
+    if (f.season != "All") {
+        val m = t.released.takeIf { it.length >= 7 }?.substring(5, 7)?.toIntOrNull() ?: 0
+        val season = when (m) { in 1..3 -> "Winter"; in 4..6 -> "Spring"; in 7..9 -> "Summer"; in 10..12 -> "Fall"; else -> "" }
+        if (season != f.season) return false
+    }
+    return true
+}
+
+private fun sorted(list: List<Title>, by: SortBy): List<Title> = when (by) {
+    SortBy.DEFAULT -> list
+    SortBy.RATING -> list.sortedByDescending { it.rating }
+    SortBy.TITLE -> list.sortedBy { it.name.lowercase() }
+    SortBy.NEWEST -> list.sortedByDescending { it.released.ifBlank { it.year } }
+}
+
+/** Trending titles per tab, kept for the session so reopening search shows them at once. */
+private val trendCache = HashMap<SearchScope, List<Title>>()
 
 private fun norm(s: String) = s.lowercase().replace(Regex("[^a-z0-9 ]"), "").replace(Regex("\\s+"), " ").trim()
 
@@ -113,40 +177,54 @@ private fun merge(buckets: Map<String, List<Title>>, term: String): List<Title> 
     return out.sortedByDescending { score(it, q) }
 }
 
-private fun matches(t: Title, f: String) = when (f) {
-    "Movies" -> t.kind == Kind.MOVIE
-    "Series" -> t.kind == Kind.SERIES
-    "Anime" -> t.kind == Kind.ANIME
-    "Free" -> t.kind == Kind.FREE
-    else -> true
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SearchScreen(data: AppData, scopeKind: SearchScope, onBack: () -> Unit, onOpen: (Title) -> Unit) {
+fun SearchScreen(data: AppData, scopeKind: SearchScope, onBack: () -> Unit, onOpen: (Title) -> Unit, initialQuery: String = "") {
     val cs = MaterialTheme.colorScheme
-    var q by remember { mutableStateOf("") }
+    var q by remember { mutableStateOf(initialQuery) }
     val term = q.trim()
     var buckets by remember { mutableStateOf<Map<String, List<Title>>>(emptyMap()) }
     var pending by remember { mutableIntStateOf(0) }
-    var filter by remember { mutableStateOf("All") }
+    // The term whose search has finished; until then an empty list means "still searching", not "nothing found".
+    var doneTerm by remember { mutableStateOf("") }
+    var filters by remember { mutableStateOf(SearchFilters()) }
+    var sheet by remember { mutableStateOf(false) }
+    var trending by remember { mutableStateOf(trendCache[scopeKind].orEmpty()) }
     var retry by remember { mutableIntStateOf(0) }
     val focus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
-    val scope = rememberCoroutineScope()
 
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
-    LaunchedEffect(scopeKind) { data.discType = if (scopeKind == SearchScope.ANIME) "anime" else "movie"; data.discGenre = null }
+
+    // Trending titles for the empty search page.
+    LaunchedEffect(scopeKind, data.tmdbKey) {
+        if (trendCache[scopeKind] != null) return@LaunchedEffect
+        val key = data.tmdbKey
+        val r = withTimeoutOrNull(10_000) {
+            softLoad {
+                when {
+                    scopeKind == SearchScope.ANIME -> AniList.browse(sort = "TRENDING_DESC")
+                    scopeKind == SearchScope.MANGA -> MangaMeta.trending().also { MangaFeed.keep(it) }.map { it.toTitle() }
+                    key.isNotBlank() -> Tmdb.list(key, "/trending/all/week").filter { it.kind != Kind.ANIME }
+                    else -> Addons.catalogRaw(Addons.CINEMETA, "movie", "top", emptyMap())
+                }
+            }
+        }.orEmpty().filter { it.backdrop != null || it.poster != null }.take(6)
+        if (r.isNotEmpty()) { trendCache[scopeKind] = r; trending = r }
+    }
 
     // Every source runs in parallel with its own timeout; results appear as each one answers,
     // so one slow or rate-limited API can no longer keep the spinner on forever.
     LaunchedEffect(term, scopeKind, data.tmdbKey, data.addons.size, retry) {
-        if (term.length < 2) { buckets = emptyMap(); pending = 0; return@LaunchedEffect }
+        if (term.length < 2) { buckets = emptyMap(); pending = 0; doneTerm = ""; return@LaunchedEffect }
+        doneTerm = ""
         delay(350)
         buckets = emptyMap()
         val key = data.tmdbKey
         val sources = buildList<Src> {
-            if (scopeKind == SearchScope.ANIME) {
+            if (scopeKind == SearchScope.MANGA) {
+                add(Src("manga") { MangaMeta.search(term).also { MangaFeed.keep(it) }.map { it.toTitle() } })
+            } else if (scopeKind == SearchScope.ANIME) {
                 add(Src("anime") { softLoad { AniList.search(term) }.ifEmpty { softLoad { Jikan.search(term) } } })
             } else {
                 if (key.isNotBlank()) add(Src("tmdb") { Tmdb.search(key, term).filter { it.kind != Kind.ANIME } })
@@ -167,46 +245,101 @@ fun SearchScreen(data: AppData, scopeKind: SearchScope, onBack: () -> Unit, onOp
                 }
             }
         }
+        doneTerm = term
         if (buckets.values.any { it.isNotEmpty() }) data.rememberSearch(term)
     }
 
     val results = remember(buckets, term) { merge(buckets, term) }
-    val shown = remember(results, filter) { results.filter { matches(it, filter) } }
+    val shown = remember(results, filters) { sorted(results.filter { passes(it, filters, scopeKind) }, filters.sort) }
 
     Column(Modifier.fillMaxSize().background(cs.background).statusBarsPadding()) {
         InlineSearchField(
             q, { q = it }, scopeKind.hint, onBack, focus,
-            onSearch = { focusManager.clearFocus() }
+            onSearch = { focusManager.clearFocus() },
+            onFilter = { focusManager.clearFocus(); sheet = true }, filterActive = filters.active
         )
-        when {
-            term.length < 2 -> DiscoverPane(data, scopeKind, onOpen) { q = it }
-            results.isEmpty() && pending > 0 -> SkeletonGrid()
-            results.isEmpty() -> Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Note("Nothing found for “$term”. Check the spelling or your connection.")
-                BouncyButton("Try again", Ti.Refresh, { retry++ }, filled = false)
-            }
-            else -> PosterGrid(
-                shown, onOpen, data = data,
-                header = {
-                    Column {
-                        if (pending > 0) LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 4.dp))
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(vertical = 8.dp)) {
-                            itemsIndexed(scopeKind.filters.filter { f -> f == "All" || results.any { matches(it, f) } }) { _, f ->
-                                FlixChip(f, filter == f, { filter = f })
-                            }
-                        }
-                    }
-                }
-            )
+        // 0 = suggestions, 1 = loading, 2 = nothing found, 3 = nothing matches the filters, 4 = results
+        val pane = when {
+            term.length < 2 -> 0
+            results.isEmpty() && doneTerm != term -> 1
+            results.isEmpty() -> 2
+            shown.isEmpty() -> 3
+            else -> 4
         }
+        Crossfade(pane, animationSpec = tween(FlixMotion.ms(220), easing = FlixMotion.Standard), label = "searchPane") { p ->
+            when (p) {
+                0 -> SuggestionsPane(data, trending) { q = it }
+                1 -> SkeletonGrid()
+                2 -> Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Note("Nothing found for “$term”. Check the spelling or your connection.")
+                    BouncyButton("Try again", Ti.Refresh, { retry++ }, filled = false)
+                }
+                3 -> Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Note("No results match your filters.")
+                    BouncyButton("Reset filters", Ti.Refresh, { filters = SearchFilters() }, filled = false)
+                }
+                else -> {
+                    val progressHeader: (@Composable () -> Unit)? =
+                        if (pending > 0) { { LinearProgressIndicator(Modifier.fillMaxWidth().padding(vertical = 4.dp)) } } else null
+                    PosterGrid(shown, onOpen, data = if (scopeKind == SearchScope.MANGA) null else data, header = progressHeader)
+                }
+            }
+        }
+    }
+    if (sheet) SearchFilterSheet(scopeKind, filters, onApply = { filters = it }, onDismiss = { sheet = false })
+}
+
+/** The filter button's bottom sheet: sort plus the type / format / status / season chips that used to sit on the page. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SearchFilterSheet(scope: SearchScope, current: SearchFilters, onApply: (SearchFilters) -> Unit, onDismiss: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    var draft by remember { mutableStateOf(current) }
+    BottomSheetHost(onDismiss) {
+        val close = LocalSheetClose.current
+        Text(
+            "Search filters", Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 12.dp), textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold
+        )
+        Column(Modifier.weight(1f, fill = false).flixVerticalScroll(rememberScrollState()).padding(horizontal = 24.dp)) {
+            FilterSection("Sort", SortBy.entries.map { it.label }, draft.sort.label, first = true) { l ->
+                draft = draft.copy(sort = SortBy.entries.first { it.label == l })
+            }
+            if (scope == SearchScope.MOVIES) {
+                FilterSection("Type", MovieTypes, draft.type) { draft = draft.copy(type = it) }
+            } else if (scope == SearchScope.MANGA) {
+                FilterSection("Format", MangaFormats, draft.type) { draft = draft.copy(type = it) }
+                FilterSection("Status", MangaStatuses, draft.status) { draft = draft.copy(status = it) }
+            } else {
+                FilterSection("Format", AnimeFormats, draft.type) { draft = draft.copy(type = it) }
+                FilterSection("Status", AnimeStatuses, draft.status) { draft = draft.copy(status = it) }
+                FilterSection("Season", AnimeSeasons, draft.season) { draft = draft.copy(season = it) }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+        Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            BouncyButton("Reset all", null, { draft = SearchFilters() }, Modifier.weight(1f), filled = false, vPad = 17.dp)
+            BouncyButton("Apply filters", null, { onApply(draft); close() }, Modifier.weight(1.3f), vPad = 17.dp)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun FilterSection(title: String, options: List<String>, selected: String, first: Boolean = false, onPick: (String) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    if (!first) Box(Modifier.fillMaxWidth().padding(vertical = 16.dp).height(1.dp).background(cs.outlineVariant.copy(alpha = 0.35f)))
+    Text(title, Modifier.padding(bottom = 12.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        options.forEach { o -> FlixChip(o, o == selected, { onPick(o) }) }
     }
 }
 
 @Composable
 private fun SkeletonGrid() {
-    LazyVerticalGrid(
+    FlixLazyVerticalGrid(
         columns = GridCells.Adaptive(120.dp),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 150.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 96.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
         userScrollEnabled = false,
@@ -218,54 +351,54 @@ private fun SkeletonGrid() {
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+/** Empty search page: recent searches, then what is trending. Tapping a row searches for it. */
 @Composable
-private fun DiscoverPane(data: AppData, scopeKind: SearchScope, onOpen: (Title) -> Unit, onPick: (String) -> Unit) {
-    val scope = rememberCoroutineScope()
-    LaunchedEffect(data.discType, data.discGenre) { if (data.needsDiscover()) data.discover(reset = true) }
-    val genres = if (data.discType == "anime") data.animeGenres else data.movieGenres
-    PosterGrid(
-        data.discItems, onOpen, data = data,
-        header = {
-            Column(Modifier.padding(top = 4.dp)) {
-                if (data.history.isNotEmpty()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Recent searches", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        FlixChip("Clear", false, { data.clearHistory() })
-                    }
-                    FlowRow(
-                        Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) { data.history.toList().forEach { h -> FlixChip(h, false, { onPick(h) }) } }
-                }
+private fun SuggestionsPane(data: AppData, trending: List<Title>, onPick: (String) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxSize().flixVerticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 96.dp)) {
+        val recent = data.history.toList().take(5)
+        if (recent.isNotEmpty()) {
+            Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Recent", Modifier.weight(1f), color = cs.onSurfaceVariant, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 Text(
-                    if (scopeKind == SearchScope.ANIME) "Discover anime" else "Discover", Modifier.padding(top = 18.dp, bottom = 8.dp),
-                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold
+                    "Clear", Modifier.clip(RoundedCornerShape(50)).bounceClick { data.clearHistory() }.padding(horizontal = 12.dp, vertical = 8.dp),
+                    color = cs.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold
                 )
-                if (scopeKind == SearchScope.MOVIES) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("movie" to "Movies", "series" to "Series").forEach { (k, label) ->
-                        FlixChip(label, data.discType == k, { if (data.discType != k) { data.discGenre = null; data.discType = k } })
-                    }
-                }
-                LazyRow(
-                    Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(bottom = 10.dp)
-                ) {
-                    item { FlixChip("All genres", data.discGenre == null, { data.discGenre = null }) }
-                    rowItems(genres) { g -> FlixChip(g, data.discGenre == g, { data.discGenre = g }) }
-                }
             }
-        },
-        footer = {
-            when {
-                data.discLoading -> Loading(Modifier.fillMaxWidth().padding(24.dp))
-                !data.discEnd && data.discItems.isNotEmpty() -> Box(Modifier.fillMaxWidth().padding(8.dp), Alignment.Center) {
-                    BouncyButton("Load more", null, { scope.launch { data.discover(reset = false) } }, filled = false)
-                }
-                data.discItems.isEmpty() -> Note("Couldn’t load titles right now. Pull another filter or try again later.")
+            recent.forEach { h -> SuggestionRow(Ti.History, h, null) { onPick(h) } }
+        }
+        if (trending.isNotEmpty()) {
+            Text(
+                "Trending", Modifier.padding(start = 24.dp, end = 24.dp, top = if (recent.isEmpty()) 8.dp else 22.dp, bottom = 6.dp),
+                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold
+            )
+            trending.forEach { t -> SuggestionRow(Ti.Flame, t.name, t.backdrop ?: t.poster) { onPick(t.name) } }
+        }
+    }
+}
+
+@Composable
+private fun SuggestionRow(icon: ImageVector, text: String, image: String?, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        Modifier.fillMaxWidth().bounceClick(onClick).padding(horizontal = 24.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, Modifier.size(28.dp), tint = cs.onSurface)
+        Spacer(Modifier.width(24.dp))
+        Text(
+            text, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium
+        )
+        if (image != null) {
+            Spacer(Modifier.width(12.dp))
+            Box(Modifier.width(96.dp).height(54.dp).clip(RoundedCornerShape(14.dp)).background(cs.surfaceContainerHigh)) {
+                coil.compose.AsyncImage(image, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             }
         }
-    )
+        Spacer(Modifier.width(14.dp))
+        Icon(Ti.ArrowUpLeft, "Use suggestion", Modifier.size(24.dp), tint = cs.onSurface)
+    }
 }
 
 @Composable
@@ -273,12 +406,12 @@ fun PosterGrid(
     titles: List<Title>, onOpen: (Title) -> Unit, data: AppData? = null,
     header: (@Composable () -> Unit)? = null, footer: (@Composable () -> Unit)? = null
 ) {
-    LazyVerticalGrid(
+    FlixLazyVerticalGrid(
         columns = GridCells.Adaptive(120.dp),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 150.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 96.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
-        modifier = Modifier.fillMaxSize().blurSource(LocalHaze.current)
+        modifier = Modifier.fillMaxSize()
     ) {
         if (header != null) item(span = { GridItemSpan(maxLineSpan) }) { header() }
         items(titles.distinctBy { it.key }, key = { it.key }) { t ->
@@ -293,52 +426,60 @@ fun PosterGrid(
 }
 
 /**
- * The search field a tab shows in place of its top bar. It grows out of the search button on the right (width + fade),
- * takes focus straight away and carries its own back / clear actions, so searching feels like part of the page.
+ * The search page's top row, AniStation style: a round back button, the search pill and a round filter button.
+ * The row eases in (fade + slide) and the field takes focus straight away.
  */
 @Composable
 fun InlineSearchField(
     value: String, onValueChange: (String) -> Unit, hint: String, onClose: () -> Unit,
-    focus: FocusRequester, modifier: Modifier = Modifier, onSearch: () -> Unit = {}
+    focus: FocusRequester, modifier: Modifier = Modifier, onSearch: () -> Unit = {},
+    onFilter: (() -> Unit)? = null, filterActive: Boolean = false
 ) {
     val cs = MaterialTheme.colorScheme
     val reveal = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         runCatching { focus.requestFocus() }
-        reveal.animateTo(1f, tween(FlixMotion.ms(300), easing = FlixMotion.Standard))
+        reveal.animateTo(1f, tween(FlixMotion.ms(320), easing = FlixMotion.Enter))
     }
-    Box(
-        modifier.fillMaxWidth().padding(horizontal = FlixDims.cardGap, vertical = FlixDims.small),
-        contentAlignment = Alignment.CenterEnd
+    val slide = with(androidx.compose.ui.platform.LocalDensity.current) { 14.dp.toPx() }
+    Row(
+        modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)
+            .graphicsLayer { alpha = reveal.value.coerceIn(0f, 1f); translationY = (1f - reveal.value) * -slide },
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        SearchCircleButton(Ti.ArrowLeft, "Back", onClose)
         Row(
-            Modifier.fillMaxWidth(0.18f + 0.82f * reveal.value).height(48.dp)
-                .graphicsLayer { alpha = reveal.value.coerceIn(0f, 1f) }
-                .clip(RoundedCornerShape(50)).background(cs.surfaceContainerHigh)
-                .border(0.75.dp, CardBorderColor, RoundedCornerShape(50)),
+            Modifier.weight(1f).height(46.dp).clip(RoundedCornerShape(50)).background(cs.surfaceContainerHigh),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(Modifier.size(48.dp).clip(RoundedCornerShape(50)).bounceClick(onClose), Alignment.Center) {
-                Icon(Ti.ArrowLeft, "Close search", Modifier.size(22.dp), tint = cs.onSurface)
-            }
             BasicTextField(
                 value = value, onValueChange = onValueChange, singleLine = true,
-                modifier = Modifier.weight(1f).focusRequester(focus),
+                modifier = Modifier.weight(1f).padding(start = 18.dp).focusRequester(focus),
                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = cs.onSurface),
                 cursorBrush = SolidColor(cs.primary),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onSearch() }),
                 decorationBox = { inner ->
                     Box(contentAlignment = Alignment.CenterStart) {
-                        if (value.isEmpty()) Text(hint, color = cs.onSurfaceVariant, maxLines = 1, style = MaterialTheme.typography.bodyLarge)
+                        if (value.isEmpty()) Text(hint, color = cs.onSurfaceVariant.copy(alpha = 0.7f), maxLines = 1, style = MaterialTheme.typography.bodyLarge)
                         inner()
                     }
                 }
             )
-            if (value.isNotEmpty()) Box(Modifier.size(48.dp).clip(RoundedCornerShape(50)).bounceClick { onValueChange("") }, Alignment.Center) {
-                Icon(Ti.X, "Clear", Modifier.size(20.dp), tint = cs.onSurfaceVariant)
-            } else Icon(Ti.Search, null, Modifier.padding(end = 16.dp).size(20.dp), tint = cs.onSurfaceVariant)
+            if (value.isNotEmpty()) Box(Modifier.size(40.dp).clip(CircleShape).bounceClick { onValueChange("") }, Alignment.Center) {
+                Icon(Ti.X, "Clear", Modifier.size(18.dp), tint = cs.onSurfaceVariant)
+            } else Spacer(Modifier.width(14.dp))
         }
+        if (onFilter != null) SearchCircleButton(Ti.Filter2, "Filters", onFilter, badge = filterActive)
+    }
+}
+
+@Composable
+private fun SearchCircleButton(icon: ImageVector, description: String, onClick: () -> Unit, badge: Boolean = false) {
+    val cs = MaterialTheme.colorScheme
+    Box(Modifier.size(46.dp).clip(CircleShape).background(cs.surfaceContainerHigh).bounceClick(onClick), Alignment.Center) {
+        Icon(icon, description, Modifier.size(22.dp), tint = cs.onSurface)
+        if (badge) Box(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 10.dp).size(8.dp).clip(CircleShape).background(cs.primary))
     }
 }
 

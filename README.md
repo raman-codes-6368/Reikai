@@ -87,6 +87,24 @@ Reikai **does not host, store or upload any media**. It is a player and a catalo
 
 ---
 
+## What's new in v0.1.8
+
+### New clean bottom navigation bar
+- A cleaner, simpler bar that hides smoothly as you scroll, leaving more room for posters.
+- Settings now sits in the bottom bar, and your profile button is at the top right.
+
+### Improved player design
+- A refreshed, cleaner player layout that keeps the focus on the video.
+
+### A more consistent UI
+- Screens, buttons, cards and icons now share one look across the app.
+- Levels, ranks and profile perks have been removed for a simpler profile page.
+
+### Bug fixes and polish
+- Later anime seasons can now be added to AniList / MyAnimeList: open the anime, pick the season, then tap the list button.
+- General bug fixes and stability improvements.
+- Version bumped to 0.1.8 (version code 9).
+
 ## What's new in v0.1.7
 
 ### More subtitle customization

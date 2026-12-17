@@ -39,6 +39,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items as rowItems
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -100,24 +101,23 @@ internal class SettingItem(
 private object ProfileNav { var page by mutableStateOf<String?>(null) }
 
 private fun parentOf(p: String?): String? = when {
-    p == null || p == "settings" -> null // Settings sits right above the Profile page (the tab's root)
+    p == null || p == "settings" -> null // Settings is the tab's root page
     p.startsWith("repo:") || p.startsWith("nuvio:") || p.startsWith("ani:") -> "sources"
-    else -> "settings"
+    else -> null
 }
 
 private fun depthOf(p: String?): Int = when {
-    p == null -> 0
-    p == "settings" -> 1
-    p.startsWith("repo:") || p.startsWith("nuvio:") || p.startsWith("ani:") -> 3
-    else -> 2
+    p == null || p == "settings" -> 0
+    p.startsWith("repo:") || p.startsWith("nuvio:") || p.startsWith("ani:") -> 2
+    else -> 1
 }
 
 /** Jump straight to a Profile sub-page (used by "Connect account", "Open Sources", manga settings). */
 fun openProfilePage(page: String?) { ProfileNav.page = page }
 
 /**
- * Profile tab. The profile itself (avatar, who's watching, library) is the root; the gear in its top bar opens
- * Settings, whose sub-pages (accounts, sources, manga, data, about) open one level further in.
+ * Settings tab. The Settings list is the root; its sub-pages (accounts, sources, manga, data, about) open one level
+ * further in. The profile itself lives on its own page, opened from the avatar at the top right of every tab.
  */
 @Composable
 fun ProfileScreen(
@@ -128,6 +128,7 @@ fun ProfileScreen(
     // Tabs stay composed while hidden, so only react to Back while this tab is the visible one.
     BackHandler(enabled = page != null && LocalRouteActive.current) { ProfileNav.page = parentOf(page) }
     val listState = rememberLazyListState() // hoisted so the profile keeps its scroll position while Settings is open
+    val settingsState = rememberLazyListState() // Settings' own scroll position survives opening a sub-page and coming back
     AnimatedContent(
         targetState = page,
         transitionSpec = {
@@ -144,8 +145,8 @@ fun ProfileScreen(
     ) { p ->
         val back = { ProfileNav.page = parentOf(p) }
         when {
-            p == null -> ProfileHome(data, onOpen, onSwitchProfile, listState = listState) { ProfileNav.page = it }
-            p == "settings" -> SettingsPage(data, onAppearance, back) { ProfileNav.page = it }
+            p == null || p == "settings" -> SettingsPage(data, onAppearance, null, settingsState) { ProfileNav.page = it }
+            p == "appearance" -> AppearanceScreen(back)
             p == "accounts" -> AccountsPage(data, back)
             p == "sources" -> SourcesPage(data, back) { ProfileNav.page = it }
             p == "streaming" -> StreamingPage(data, back)
@@ -167,32 +168,28 @@ fun ProfileScreen(
     }
 }
 
+/** The profile page (avatar, library), pushed above the tabs from the avatar button. */
+@Composable
+fun ProfilePageScreen(data: AppData, onOpen: (Title) -> Unit, onSwitchProfile: () -> Unit, onBack: () -> Unit) {
+    ProfileHome(data, onOpen, onSwitchProfile, onBack = onBack, onPage = {})
+}
+
 /** The Settings page: grouped by what you use it for. Heavier groups open their own page. */
 @Composable
-private fun SettingsPage(data: AppData, onAppearance: () -> Unit, onBack: (() -> Unit)?, onPage: (String) -> Unit) {
+private fun SettingsPage(
+    data: AppData, onAppearance: () -> Unit, onBack: (() -> Unit)?, listState: androidx.compose.foundation.lazy.LazyListState? = null,
+    onPage: (String) -> Unit
+) {
     val ctx = LocalContext.current
     val anime = listOf(data.aniAccount, data.malAccount).count { it != null }
     val me = data.activeProfile
-    PageScaffold("Settings", "Make Reikai yours", onBack) {
+    PageScaffold("Settings", "Make Reikai yours", onBack, listState) {
         item {
             val cs = MaterialTheme.colorScheme
             var layoutDialog by remember { mutableStateOf(false) }
             if (layoutDialog) LayoutPickerDialog(onDone = { layoutDialog = false })
             var languageDialog by remember { mutableStateOf(false) }
             if (languageDialog) LanguageDialog(onDismiss = { languageDialog = false })
-            Row(
-                Modifier.fillMaxWidth().flixCard().padding(16.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ProfilePic(me, 56.dp, circle = true, ring = false)
-                Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-                    Text(me.name, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(
-                        "${data.watchlist.size} saved · ${data.addons.size + data.csRepos.size} sources · $anime account${if (anime == 1) "" else "s"}",
-                        Modifier.padding(top = 2.dp), color = cs.mutedText, style = MaterialTheme.typography.bodySmall
-                    )
-                }
-            }
             SettingsGroup(
                 "Personalise",
                 listOf(
@@ -201,13 +198,13 @@ private fun SettingsPage(data: AppData, onAppearance: () -> Unit, onBack: (() ->
                         value = FlixLayout.summary
                     ) { layoutDialog = true },
                     SettingItem(
-                        Ti.Palette, "Appearance", "Accent color, cards and fonts",
-                        value = null, onClick = onAppearance
-                    ),
-                    SettingItem(
                         Ti.Language, "Language", "Choose the language Reikai is shown in",
                         value = languageSummary()
-                    ) { languageDialog = true }
+                    ) { languageDialog = true },
+                    SettingItem(
+                        Ti.Palette, "Appearance", "Accent color, cards and fonts",
+                        value = null
+                    ) { onPage("appearance") }
                 ),
                 top = 24.dp, horizontal = 0.dp
             )
@@ -254,9 +251,9 @@ private fun SettingsPage(data: AppData, onAppearance: () -> Unit, onBack: (() ->
             SettingsGroup(
                 "Manga",
                 listOf(
-                    SettingItem(Ti.Book, "Manga sources", "Browse, pin and configure installed sources") { onPage("manga_sources") },
+                    SettingItem(Ti.Stack, "Manga sources", "Browse, pin and configure installed sources") { onPage("manga_sources") },
                     SettingItem(Ti.Puzzle, "Manga extensions", "Repositories, install and update") { onPage("manga_extensions") },
-                    SettingItem(Ti.Adjustments, "Manga settings", "Reader, library, downloads and backup") { onPage("manga") }
+                    SettingItem(Ti.Book, "Manga settings", "Reader, library, downloads and backup") { onPage("manga") }
                 ),
                 top = 24.dp, horizontal = 0.dp
             )
@@ -301,8 +298,7 @@ private fun ProfileHome(
     val cs = MaterialTheme.colorScheme
     val me = data.activeProfile
     var editing by remember { mutableStateOf<UserProfile?>(null) }
-    var creating by remember { mutableStateOf(false) }
-    var unlocking by remember { mutableStateOf<UserProfile?>(null) }
+    val show = { section: String -> section !in me.hidden }
 
     val ls = listState
     // Same logic as the other tabs' top bar: 0 over the header, 1 once it has scrolled away (drives the gear's solid background).
@@ -314,80 +310,38 @@ private fun ProfileHome(
         }
     }
     Box(Modifier.fillMaxSize()) {
-        LazyColumn(Modifier.fillMaxSize().blurSource(LocalHaze.current), state = ls, contentPadding = PaddingValues(bottom = 140.dp)) {
+        FlixLazyColumn(Modifier.fillMaxSize(), state = ls, contentPadding = PaddingValues(bottom = 96.dp)) {
             item {
                 val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
-                val bannerH = topInset + 176.dp
-                val (c1, c2) = bannerColors(me)
+                val bannerH = topInset + 150.dp
                 Box(Modifier.fillMaxWidth()) {
-                    ProfileBanner(me, Modifier.fillMaxWidth().height(bannerH + 48.dp))
-                    Column(
-                        Modifier.fillMaxWidth().padding(top = bannerH - 86.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Box(Modifier.bounceClick { editing = me }, contentAlignment = Alignment.Center) {
-                            Box(
-                                Modifier.size(156.dp).clip(CircleShape)
-                                    .background(Brush.radialGradient(listOf(c1.copy(alpha = 0.40f), Color.Transparent)))
-                            )
-                            Box(
-                                Modifier.size(124.dp).border(2.dp, Brush.sweepGradient(listOf(c1, c2, c1)), CircleShape).padding(6.dp),
-                                Alignment.Center
-                            ) { ProfilePic(me, 112.dp, circle = true, ring = false) }
-                            Box(
-                                Modifier.align(Alignment.BottomEnd).padding(end = 20.dp, bottom = 20.dp).size(32.dp)
-                                    .clip(CircleShape).background(cs.surfaceContainerHighest)
-                                    .border(1.dp, cs.background, CircleShape),
-                                Alignment.Center
-                            ) { Icon(Ti.Pencil, "Edit profile", Modifier.size(16.dp), tint = cs.onSurface) }
-                        }
+                    ProfileBanner(me, Modifier.fillMaxWidth().height(bannerH + 64.dp))
+                    Column(Modifier.fillMaxWidth().padding(top = bannerH - 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        AvatarStage(me, 104.dp)
                         Text(
-                            me.name, Modifier.padding(top = 6.dp),
-                            style = MaterialTheme.typography.headlineMedium.copy(letterSpacing = (-0.5).sp), fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            if (data.profiles.size > 1) "${data.profiles.size} profiles on this device" else "Your profile",
-                            Modifier.padding(top = 2.dp), color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelLarge
+                            me.name, Modifier.padding(start = 24.dp, end = 24.dp, top = 6.dp),
+                            style = MaterialTheme.typography.headlineMedium.copy(letterSpacing = (-0.6).sp), fontWeight = FontWeight.Bold,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center
                         )
                         if (me.bio.isNotBlank()) Text(
-                            me.bio, Modifier.padding(start = 32.dp, end = 32.dp, top = 8.dp), color = cs.onSurface.copy(alpha = 0.85f),
+                            me.bio, Modifier.padding(start = 32.dp, end = 32.dp, top = 14.dp), color = cs.onSurface,
                             style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center, maxLines = 3, overflow = TextOverflow.Ellipsis
                         )
-                        // one glass stat card with hairline dividers
-                        Row(
-                            Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp).fillMaxWidth()
-                                .clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainer.copy(alpha = 0.7f))
-                                .border(0.75.dp, CardBorderColor.copy(alpha = 0.08f), RoundedCornerShape(24.dp))
-                                .padding(vertical = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        if (show("stats")) FlowRow(
+                            Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            val stats = listOf(
-                                "${data.watchlist.size}" to "Saved",
-                                "${data.progress.size}" to "Watching",
-                                "${data.addons.size}" to "Addons"
-                            )
-                            stats.forEachIndexed { i, (v, l) ->
-                                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                                    Text(v, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                                    Text(l, color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
-                                }
-                                if (i < stats.lastIndex) Box(Modifier.width(1.dp).height(28.dp).background(cs.outlineVariant.copy(alpha = 0.4f)))
-                            }
-                        }
-                        Row(
-                            Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp).fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            BouncyButton("Edit profile", Ti.Pencil, { editing = me }, Modifier.weight(1f))
-                            if (data.profiles.size > 1) {
-                                BouncyButton("Switch", Ti.User, onSwitchProfile, Modifier.weight(1f), filled = false)
-                            }
+                            InfoPill("${data.watchlist.size} saved", cs.surfaceContainerHigh, cs.onSurface, icon = Ti.Bookmark)
+                            InfoPill("${data.progress.size} watching", cs.surfaceContainerHigh, cs.onSurface, icon = Ti.Play)
+                            InfoPill("${data.library.size} anime listed", cs.surfaceContainerHigh, cs.onSurface, icon = Ti.ListCheck)
+                            InfoPill("${data.addons.size} addons", cs.surfaceContainerHigh, cs.onSurface, icon = Ti.Puzzle)
                         }
                     }
                 }
             }
 
-            if (me.covers.isNotEmpty()) item {
+            if (me.covers.isNotEmpty() && show("favourites")) item {
                 SectionHeader("Favourites", Modifier.padding(start = 20.dp, end = 20.dp, top = 28.dp, bottom = 12.dp))
                 LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     rowItems(me.covers.distinct(), key = { it }) { url ->
@@ -401,40 +355,7 @@ private fun ProfileHome(
                 }
             }
 
-            item {
-                SectionHeader("Who’s watching", Modifier.padding(start = 20.dp, end = 20.dp, top = 28.dp, bottom = 12.dp))
-                LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    rowItems(data.profiles.toList().distinctBy { it.id }, key = { it.id }) { p ->
-                        val active = p.id == data.activeProfileId
-                        Column(
-                            Modifier.width(80.dp).bounceClick { if (active) editing = p else if (p.locked) unlocking = p else data.switchProfile(p.id) },
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            ProfilePic(p, 72.dp, selected = active, circle = active)
-                            Text(
-                                p.name, Modifier.padding(top = 8.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                color = if (active) cs.primary else cs.onSurfaceVariant,
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium
-                            )
-                        }
-                    }
-                    if (data.profiles.size < MAX_PROFILES) item {
-                        Column(Modifier.width(80.dp).bounceClick { creating = true }, horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(
-                                Modifier.size(72.dp).clip(RoundedCornerShape(34)).background(cs.surfaceContainerHighest),
-                                Alignment.Center
-                            ) { Icon(Ti.Plus, "Add profile", Modifier.size(30.dp), tint = cs.onSurfaceVariant) }
-                            Text(
-                                "Add", Modifier.padding(top = 8.dp), color = cs.onSurfaceVariant,
-                                style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium
-                            )
-                        }
-                    }
-                }
-            }
-
-            item {
+            if (show("list")) item {
                 SectionHeader(
                     if (data.watchlist.isEmpty()) "My list" else "My list · ${data.watchlist.size}",
                     Modifier.padding(start = 20.dp, end = 20.dp, top = 30.dp, bottom = 12.dp)
@@ -474,7 +395,7 @@ private fun ProfileHome(
                     }
                 }
             }
-            if (data.library.isNotEmpty()) item {
+            if (data.library.isNotEmpty() && show("anime")) item {
                 val present = ListStatus.entries.filter { st -> data.library.any { it.status == st } }
                 var sel by remember { mutableStateOf<ListStatus?>(null) }
                 val cur = sel?.takeIf { it in present } ?: present.first()
@@ -493,7 +414,7 @@ private fun ProfileHome(
                     }
                 }
             }
-            if (data.recent.isNotEmpty()) item {
+            if (data.recent.isNotEmpty() && show("recent")) item {
                 SectionHeader("Recently viewed", Modifier.padding(start = 20.dp, end = 20.dp, top = 30.dp, bottom = 12.dp))
                 LazyRow(contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     rowItems(data.recent.toList().distinctBy { it.key }, key = { it.key }) { PosterCard(it, onClick = { onOpen(it) }) }
@@ -501,51 +422,58 @@ private fun ProfileHome(
             }
         }
         ProgressiveBlurEdge(top = true, height = 100.dp, modifier = Modifier.align(Alignment.TopCenter), alpha = { barProgress })
-        // Pinned top bar (title + the app's own settings gear); the gear goes from glass to solid as you scroll.
+        // Pinned top bar (back + title).
         FlixTopBar(
             "Profile", barProgress, Modifier.align(Alignment.TopCenter),
             scrollPx = { if (ls.firstVisibleItemIndex == 0) ls.firstVisibleItemScrollOffset else Int.MAX_VALUE / 2 },
             leading = if (onBack != null) ({ GlassIconButton(Ti.ArrowLeft, "Back", onBack, solid = barProgress) }) else null
         ) {
-            GlassIconButton(
-                androidx.compose.ui.graphics.vector.ImageVector.vectorResource(com.raman.coverflix.R.drawable.ic_settings),
-                "Settings", { onPage("settings") }, solid = barProgress
-            )
+            // The one place to edit the profile, with the profile switcher beside it.
+            if (data.profiles.size > 1) GlassIconButton(Ti.User, "Switch profile", onSwitchProfile, solid = barProgress)
+            GlassIconButton(Ti.Pencil, "Edit profile", { editing = me }, solid = barProgress)
         }
     }
 
-    unlocking?.let { pr ->
-        PinEntryDialog(
-            "Enter PIN", "${pr.name} is locked", { data.checkPin(pr.id, it) }, { unlocking = null },
-            { unlocking = null; data.switchProfile(pr.id) }
-        )
-    }
-    if (creating) ProfileEditorDialog(data, null, onDismiss = { creating = false }, onSaved = { data.switchProfile(it.id) })
     editing?.let { ProfileEditorDialog(data, it, onDismiss = { editing = null }) }
 }
 
 @Composable
-internal fun PageScaffold(title: String, subtitle: String, onBack: (() -> Unit)?, content: LazyListScope.() -> Unit) {
+internal fun PageScaffold(
+    title: String, subtitle: String, onBack: (() -> Unit)?, state: androidx.compose.foundation.lazy.LazyListState? = null,
+    content: LazyListScope.() -> Unit
+) {
     val cs = MaterialTheme.colorScheme
     // TV: settings read as a centred column (like Google TV's), not rows stretched edge to edge of the screen.
     val tv = FlixLayout.isTv
     val screenW = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
     val side = if (tv) ((screenW - 80 - 760) / 2).coerceAtLeast(40).dp else 20.dp
-    LazyColumn(
-        Modifier.fillMaxSize().blurSource(LocalHaze.current).statusBarsPadding(),
-        contentPadding = PaddingValues(start = side, end = side, top = if (tv) 28.dp else 12.dp, bottom = if (tv) 48.dp else 140.dp),
+    val root = onBack == null
+    val listState = state ?: rememberLazyListState()
+    val barSpace = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 58.dp
+    Box(Modifier.fillMaxSize()) {
+    FlixLazyColumn(
+        if (root) Modifier.fillMaxSize() else Modifier.fillMaxSize().statusBarsPadding(),
+        state = listState,
+        contentPadding = PaddingValues(start = side, end = side, top = if (root) barSpace + 4.dp else if (tv) 28.dp else 12.dp, bottom = if (tv) 48.dp else 140.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        item {
+        if (onBack != null) item {
             Row(Modifier.padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (onBack != null) GlassIconButton(Ti.ArrowLeft, "Back", onBack, solid = 1f)
                 Column(Modifier.padding(start = if (onBack != null) 14.dp else 4.dp)) {
                     Text(title, style = MaterialTheme.typography.headlineSmall.copy(letterSpacing = (-0.4).sp), fontWeight = FontWeight.Bold)
-                    if (subtitle.isNotBlank()) Text(subtitle, color = cs.mutedText, style = MaterialTheme.typography.labelLarge)
                 }
             }
         }
         content()
+    }
+    // The root of the Settings tab gets the shared tab top bar, hiding on scroll like the other tabs.
+    if (root) {
+        ProgressiveBlurEdge(top = true, height = 100.dp, modifier = Modifier.align(Alignment.TopCenter), alpha = {
+            if (listState.firstVisibleItemIndex > 0) 1f else (listState.firstVisibleItemScrollOffset / 120f).coerceIn(0f, 1f)
+        })
+        FlixTopBar(title, 1f, scrollPx = { if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else Int.MAX_VALUE / 2 })
+    }
     }
 }
 
@@ -569,13 +497,13 @@ private fun ListCard(title: String, subtitle: String?, onRemove: () -> Unit) {
 }
 
 @Composable
-internal fun InfoCard(text: String) {
+internal fun InfoCard(text: String, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
     Row(
-        Modifier.fillMaxWidth().flixCard().padding(16.dp),
+        modifier.fillMaxWidth().flixCard().padding(16.dp),
         verticalAlignment = Alignment.Top
     ) {
-        Icon(Ti.InfoCircle, null, Modifier.size(22.dp), tint = cs.primary)
+        Icon(Ti.InfoCircle, null, Modifier.size(22.dp), tint = cs.onSurface)
         Text(text, Modifier.padding(start = 12.dp), color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
     }
 }
@@ -688,8 +616,7 @@ private fun SourceHeader(title: String, count: Int) {
     val cs = MaterialTheme.colorScheme
     Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(
-            title.uppercase(), Modifier.weight(1f), color = cs.mutedText,
-            style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp
+            title, Modifier.weight(1f), color = cs.onSurface, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium
         )
         if (count > 0) Text("$count", color = cs.mutedText, style = MaterialTheme.typography.labelMedium)
     }
@@ -795,8 +722,8 @@ private fun StreamingPage(data: AppData, onBack: () -> Unit) {
         item {
             Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 2.dp, top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "SOURCE HEALTH", Modifier.weight(1f), color = MaterialTheme.colorScheme.mutedText,
-                    style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp
+                    "Source health", Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium
                 )
                 FlixChip(if (testing) "Testing…" else "Test all", false, {
                     if (!testing) scope.launch { testing = true; try { data.testSources() } finally { testing = false; tick++ } }
@@ -809,7 +736,7 @@ private fun StreamingPage(data: AppData, onBack: () -> Unit) {
             item(key = "health:$label") {
                 Column(Modifier.fillMaxWidth().flixCard().padding(horizontal = 16.dp, vertical = 4.dp)) {
                     Text(
-                        label, Modifier.padding(top = 10.dp, bottom = 2.dp), color = MaterialTheme.colorScheme.primary,
+                        label, Modifier.padding(top = 10.dp, bottom = 2.dp), color = MaterialTheme.colorScheme.onSurface,
                         style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold
                     )
                     rows.forEach { HealthLine(it) }
@@ -841,13 +768,11 @@ private fun OnlineSubtitlesSettings() {
 }
 
 @Composable
+@Suppress("UNUSED_PARAMETER")
 internal fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(title, fontWeight = FontWeight.Bold)
-            Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-        }
-        Switch(checked = checked, onCheckedChange = { onChange(it) })
+    Row(Modifier.fillMaxWidth().clickable { onChange(!checked) }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f).padding(end = 12.dp), fontWeight = FontWeight.Medium)
+        FlixToggle(checked, onChange)
     }
 }
 
@@ -871,10 +796,6 @@ private fun PlaybackSettings(data: AppData) {
             data.autoTorrents
         ) { data.updateAutoTorrents(it) }
         Text("Preferred quality", Modifier.padding(top = 10.dp), fontWeight = FontWeight.Bold)
-        Text(
-            "The highest resolution Auto-resolve aims for. Lower is faster to start and kinder to mobile data.",
-            color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodySmall
-        )
         FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(0 to "Best available", 2160 to "4K", 1080 to "1080p", 720 to "720p", 480 to "480p").forEach { (q, label) ->
                 FlixChip(label, data.preferredQuality == q, { data.updatePreferredQuality(q) })
@@ -883,7 +804,7 @@ private fun PlaybackSettings(data: AppData) {
         Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Stream cache", fontWeight = FontWeight.Bold)
-                Text("$cacheMb MB on disk · makes rewinding and recovering from a stall instant", color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                Text("$cacheMb MB", color = cs.onSurface, style = MaterialTheme.typography.bodySmall)
             }
             FlixChip("Clear", false, { PlayerEngine.clearCache(); data.clearStreamCache(); tick++ })
         }
@@ -940,7 +861,6 @@ private fun NotificationsPage(onBack: () -> Unit) {
             Row(Modifier.fillMaxWidth().padding(top = 16.dp).flixCard().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Check now", fontWeight = FontWeight.Bold)
-                    Text("Look for anything new right away.", color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 }
                 FlixChip("Check", false, {
                     ReleaseNotifier.checkNow(ctx)
@@ -1004,7 +924,7 @@ private fun <T> ChoiceRow(title: String, choices: List<Pair<T, String>>, selecte
 
 @Composable
 private fun SourceLabel(text: String) {
-    Text(text.uppercase(), Modifier.padding(start = 6.dp), color = MaterialTheme.colorScheme.mutedText, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
+    Text(text, Modifier.padding(start = 6.dp), color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
 }
 
 @Composable
@@ -1092,7 +1012,7 @@ private fun RepoPage(data: AppData, index: Int, onBack: () -> Unit) {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Ti.Check, null, Modifier.size(20.dp), tint = cs.primary)
-                        Text("All plugins installed", Modifier.padding(start = 10.dp), color = cs.primary, fontWeight = FontWeight.Bold)
+                        Text("All plugins installed", Modifier.padding(start = 10.dp), color = cs.onSurface, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -1136,7 +1056,7 @@ private fun RepoPage(data: AppData, index: Int, onBack: () -> Unit) {
                                 key(pl) in busy -> Text("Installing…", color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
                                 have == null -> FlixChip("Install", true, { install(pl) })
                                 have < pl.version -> FlixChip("Update", true, { install(pl) })
-                                else -> Text("Installed", color = cs.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                else -> Text("Installed", color = cs.onSurface, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                             }
                             if (have != null) FlixChip("Remove", false, { repo?.let { data.uninstallCsPlugin(it, pl) } })
                         }
@@ -1216,7 +1136,7 @@ private fun NuvioRepoPage(data: AppData, index: Int, onBack: () -> Unit) {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Ti.Check, null, Modifier.size(20.dp), tint = cs.primary)
-                        Text("All scrapers installed", Modifier.padding(start = 10.dp), color = cs.primary, fontWeight = FontWeight.Bold)
+                        Text("All scrapers installed", Modifier.padding(start = 10.dp), color = cs.onSurface, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -1252,7 +1172,7 @@ private fun NuvioRepoPage(data: AppData, index: Int, onBack: () -> Unit) {
                                 sc.id in busy -> Text("Installing…", color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
                                 have == null -> FlixChip("Install", true, { install(sc) })
                                 have != sc.version -> FlixChip("Update", true, { install(sc) })
-                                else -> Text("Installed", color = cs.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                else -> Text("Installed", color = cs.onSurface, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                             }
                             if (have != null) FlixChip("Remove", false, { repo?.let { data.uninstallNuvioScraper(it, sc) } })
                         }
@@ -1332,7 +1252,7 @@ private fun AniRepoPage(data: AppData, index: Int, onBack: () -> Unit) {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(Ti.Check, null, Modifier.size(20.dp), tint = cs.primary)
-                        Text("All extensions installed", Modifier.padding(start = 10.dp), color = cs.primary, fontWeight = FontWeight.Bold)
+                        Text("All extensions installed", Modifier.padding(start = 10.dp), color = cs.onSurface, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -1363,7 +1283,7 @@ private fun AniRepoPage(data: AppData, index: Int, onBack: () -> Unit) {
                                 ex.pkg in busy -> Text("Installing…", color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
                                 have == null -> FlixChip("Install", true, { install(ex) })
                                 have < ex.code -> FlixChip("Update", true, { install(ex) })
-                                else -> Text("Installed", color = cs.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                                else -> Text("Installed", color = cs.onSurface, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
                             }
                             if (have != null) FlixChip("Remove", false, { repo?.let { data.uninstallAniExt(it, ex) } })
                         }
@@ -1612,7 +1532,7 @@ private fun DeveloperPage(onBack: () -> Unit) {
                     if (bmp != null) androidx.compose.foundation.Image(bmp, "UPI QR code", Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                 }
                 Text(
-                    "SUPPORT VIA UPI", Modifier.padding(top = 14.dp), color = cs.primary,
+                    "SUPPORT VIA UPI", Modifier.padding(top = 14.dp), color = cs.onSurface,
                     style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp
                 )
                 Row(
@@ -1755,7 +1675,7 @@ private fun Stat(value: String, label: String, icon: ImageVector, tone: Int, mod
     val cs = MaterialTheme.colorScheme
     val (bg, fg) = tonePair(tone)
     Column(
-        modifier.clip(RoundedCornerShape(26.dp)).background(cs.surfaceContainer.copy(alpha = 0.92f)).padding(vertical = 14.dp),
+        modifier.clip(RoundedCornerShape(26.dp)).background(cs.surfaceContainer).padding(vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Box(Modifier.size(34.dp).clip(RoundedCornerShape(12.dp)).background(bg), Alignment.Center) {
@@ -1776,7 +1696,7 @@ private fun tonePair(tone: Int): Pair<Color, Color> {
     }
 }
 
-/** grouped list: one bordered card per category, hairline dividers between rows, accent-tinted icon chips. */
+/** Grouped list: a plain heading, then one rounded card per category with bare outline icons and hairline dividers. */
 @Composable
 internal fun SettingsGroup(
     label: String, items: List<SettingItem>,
@@ -1784,36 +1704,25 @@ internal fun SettingsGroup(
 ) {
     val cs = MaterialTheme.colorScheme
     Column(Modifier.padding(horizontal = horizontal).padding(top = top)) {
-        Text(
-            label.uppercase(), Modifier.padding(start = 8.dp, bottom = 10.dp), color = cs.mutedText,
-            style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp
-        )
+        SectionHeader(label, Modifier.padding(start = 4.dp, bottom = 12.dp))
         Column(Modifier.fillMaxWidth().flixCard()) {
             items.forEachIndexed { i, it ->
                 Row(
-                    Modifier.fillMaxWidth().clickable(onClick = it.onClick).padding(horizontal = 16.dp, vertical = 16.dp),
+                    Modifier.fillMaxWidth().clickable(onClick = it.onClick).padding(horizontal = 18.dp, vertical = 19.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        Modifier.size(44.dp).clip(RoundedCornerShape(16.dp)).background(cs.primary.copy(alpha = 0.12f)),
-                        Alignment.Center
-                    ) { Icon(it.icon, null, Modifier.size(22.dp), tint = cs.primary) }
-                    Column(Modifier.weight(1f).padding(start = 14.dp, end = 10.dp)) {
-                        Text(it.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
-                        Text(
-                            it.subtitle, Modifier.padding(top = 2.dp), color = cs.mutedText,
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                    if (it.value != null) Text(
-                        it.value, Modifier.clip(RoundedCornerShape(50)).background(cs.primary.copy(alpha = 0.14f))
-                            .padding(horizontal = 11.dp, vertical = 5.dp),
-                        color = cs.primary, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold
+                    Icon(it.icon, null, Modifier.size(24.dp), tint = cs.onSurface)
+                    Text(
+                        it.title, Modifier.weight(1f).padding(start = 16.dp, end = 10.dp), color = cs.onSurface,
+                        style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Normal
                     )
-                    if (it.chevron) Icon(Ti.ChevronRight, null, Modifier.padding(start = 6.dp).size(20.dp), tint = cs.mutedText)
+                    if (it.value != null) Text(
+                        it.value, color = cs.onSurface, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium
+                    )
+                    if (it.chevron) Icon(Ti.ChevronRight, null, Modifier.padding(start = 6.dp).size(22.dp), tint = cs.onSurface)
                 }
                 if (i < items.lastIndex) Box(
-                    Modifier.padding(start = 74.dp, end = 16.dp).fillMaxWidth().height(0.75.dp).background(Color.White.copy(alpha = 0.07f))
+                    Modifier.padding(start = 58.dp, end = 18.dp).fillMaxWidth().height(0.75.dp).background(Color.White.copy(alpha = 0.08f))
                 )
             }
         }
@@ -1833,13 +1742,13 @@ internal fun ProfileField(value: String, onChange: (String) -> Unit, hint: Strin
     )
 }
 
-private enum class EditTab(val label: String) { AVATAR("Avatar"), BANNER("Banner"), COVERS("Covers") }
+private enum class EditTab(val label: String) { AVATAR("Avatar"), BANNER("Banner"), BACKDROP("Avatar backdrop"), COVERS("Favourite covers"), STYLE("Colours and shape"), SECTIONS("Show on profile") }
 
 private const val MAX_COVERS = 6
 
 /**
- * Create ([existing] = null) or edit a profile. Live preview on top, then name + bio and three tabs:
- * Avatar (emoji or anime character art), Banner (gradient or anime art) and Covers (pin up to six favourite anime).
+ * Create ([existing] = null) or edit a profile. Live preview, name and bio, then a short menu; each row opens
+ * its own page inside the sheet.
  * Edit also offers Delete when more than one profile exists.
  */
 @Composable
@@ -1848,9 +1757,15 @@ internal fun ProfileEditorDialog(
 ) {
     val cs = MaterialTheme.colorScheme
     var draft by remember { mutableStateOf(existing ?: UserProfile(-1, "", data.profiles.size % AvatarStyles.size)) }
-    var tab by remember { mutableStateOf(EditTab.AVATAR) }
+    var tab by remember { mutableStateOf<EditTab?>(null) }
+    var pinDlg by remember { mutableStateOf<String?>(null) } // "set" | "remove"
     var characters by remember { mutableStateOf(draft.avatarUrl.isNotBlank()) }
     var artBanner by remember { mutableStateOf(draft.bannerUrl.isNotBlank()) }
+    var artBackdrop by remember { mutableStateOf(draft.avatarBgUrl.isNotBlank()) }
+    // Pictures from the gallery: shrunk into the app's storage; an avatar is cropped square.
+    val pickAvatar = rememberImageImporter(square = true, maxSide = 512) { url -> draft = draft.copy(avatarUrl = url); characters = true }
+    val pickBanner = rememberImageImporter(square = false, maxSide = 1280) { url -> draft = draft.copy(bannerUrl = url); artBanner = true }
+    val pickBackdrop = rememberImageImporter(square = true, maxSide = 512) { url -> draft = draft.copy(avatarBgUrl = url); artBackdrop = true }
     fun save() {
         val saved = if (existing == null) data.addProfile(draft) else draft.also { data.updateProfile(it) }
         onSaved(saved)
@@ -1859,36 +1774,51 @@ internal fun ProfileEditorDialog(
     FlixDialog(
         onDismiss,
         actions = {
-            if (existing != null && data.profiles.size > 1) {
-                DialogButton("Delete", { data.deleteProfile(existing.id); onDismiss() }, danger = true)
-                Spacer(Modifier.weight(1f))
+            if (tab != null) DialogButton("Done", { tab = null }, primary = true)
+            else {
+                DialogButton("Cancel", onDismiss)
+                DialogButton("Save", ::save, primary = true, enabled = draft.name.isNotBlank())
             }
-            DialogButton("Cancel", onDismiss)
-            DialogButton("Save", ::save, primary = true, enabled = draft.name.isNotBlank())
         }
     ) {
+        BackHandler(tab != null) { tab = null }
         Column(Modifier.padding(bottom = 4.dp)) {
-            Box(Modifier.fillMaxWidth().height(180.dp)) {
-                ProfileBanner(draft, Modifier.fillMaxWidth().height(124.dp), fade = cs.surfaceContainerHigh, fadeStrength = 0.55f)
-                ProfilePic(draft, 100.dp, Modifier.align(Alignment.BottomCenter), selected = true)
+            Box(Modifier.fillMaxWidth().height(160.dp)) {
+                ProfileBanner(draft, Modifier.fillMaxWidth().height(112.dp).clip(RoundedCornerShape(24.dp)), fade = cs.surfaceContainerHigh, fadeStrength = 0.4f)
+                AvatarStage(draft, 76.dp, Modifier.align(Alignment.BottomCenter))
             }
-            Column(Modifier.padding(horizontal = 24.dp)) {
-                DialogTitle(
-                    if (existing == null) "New profile" else "Edit profile",
-                    Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp, bottom = 14.dp)
-                )
-                ProfileField(draft.name, { draft = draft.copy(name = it.take(16)) }, "Name")
-                Spacer(Modifier.height(8.dp))
-                ProfileField(draft.bio, { draft = draft.copy(bio = it.take(80)) }, "Bio (optional)")
-                Row(Modifier.fillMaxWidth().padding(top = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    EditTab.entries.forEach { t -> FlixChip(t.label, tab == t, { tab = t }) }
+            Column(Modifier.padding(horizontal = 4.dp)) {
+                val page = tab
+                if (page != null) Row(Modifier.padding(top = 12.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    GlassIconButton(Ti.ArrowLeft, "Back", { tab = null }, solid = 1f)
+                    Text(page.label, Modifier.padding(start = 12.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                } else {
+                    DialogTitle(
+                        if (existing == null) "New profile" else "Edit profile",
+                        Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp, bottom = 16.dp)
+                    )
+                    ProfileField(draft.name, { draft = draft.copy(name = it.take(16)) }, "Name")
+                    Spacer(Modifier.height(8.dp))
+                    ProfileField(draft.bio, { draft = draft.copy(bio = it.take(80)) }, "Bio (optional)")
+                    Column(Modifier.padding(top = 16.dp).clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainerHighest)) {
+                        EditTab.entries.forEach { t ->
+                            EditRow(t.label, if (t == EditTab.COVERS) "${draft.covers.size}/$MAX_COVERS" else "") { tab = t }
+                        }
+                        EditRow("Profile lock", if (draft.locked) "On" else "Off") { pinDlg = if (draft.locked) "remove" else "set" }
+                        if (draft.locked) EditRow("Change PIN", "") { pinDlg = "set" }
+                    }
+                    if (existing != null && data.profiles.size > 1) DialogLink(
+                        "Delete profile", { data.deleteProfile(existing.id); onDismiss() },
+                        Modifier.align(Alignment.CenterHorizontally).padding(top = 12.dp), danger = true
+                    )
                 }
-                Spacer(Modifier.height(14.dp))
                 when (tab) {
+                    null -> {}
                     EditTab.AVATAR -> {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FlixChip("Emoji", !characters, { characters = false })
                             FlixChip("Anime characters", characters, { characters = true })
+                            FlixChip("Upload photo", false, pickAvatar)
                         }
                         Spacer(Modifier.height(12.dp))
                         if (!characters) FlowRow(
@@ -1928,8 +1858,81 @@ internal fun ProfileEditorDialog(
                                 ) { if (i < 0) Text("Auto", color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold) }
                             }
                         } else {
-                            if (draft.bannerUrl.isNotBlank()) FlixChip("Remove banner art", false, { draft = draft.copy(bannerUrl = "") })
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FlixChip("Upload photo", false, pickBanner)
+                                if (draft.bannerUrl.isNotBlank()) FlixChip("Remove banner", false, { draft = draft.copy(bannerUrl = "") })
+                            }
+                            Spacer(Modifier.height(10.dp))
                             ImagePicker(AniList.PickKind.BANNER, setOf(draft.bannerUrl), 150.dp, 62.dp, "Search anime") { draft = draft.copy(bannerUrl = it) }
+                        }
+                    }
+                    EditTab.BACKDROP -> {
+                        Text(
+                            "The disc behind your avatar: a glow, a gradient, anime art or your own photo.",
+                            Modifier.fillMaxWidth().padding(bottom = 10.dp), color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelLarge
+                        )
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FlixChip("Glow & gradients", !artBackdrop, { artBackdrop = false })
+                            FlixChip("Art & photos", artBackdrop, { artBackdrop = true })
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        if (!artBackdrop) {
+                            Text("Glow colour", Modifier.padding(bottom = 10.dp), fontWeight = FontWeight.Bold)
+                            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                val plainGlow = draft.avatarBgUrl.isBlank() && draft.avatarBgStyle == -1
+                                FlixChip("Match avatar", plainGlow && draft.glow == 0, { draft = draft.copy(glow = 0, avatarBgStyle = -1, avatarBgUrl = "") })
+                                ProfileAccents.forEach { c ->
+                                    Box(
+                                        Modifier.size(38.dp).clip(CircleShape).background(Color(c))
+                                            .then(if (plainGlow && draft.glow == c) Modifier.border(3.dp, cs.onSurface, CircleShape) else Modifier)
+                                            .bounceClick { draft = draft.copy(glow = c, avatarBgStyle = -1, avatarBgUrl = "") }
+                                    )
+                                }
+                            }
+                            Text("Gradients", Modifier.padding(top = 18.dp, bottom = 10.dp), fontWeight = FontWeight.Bold)
+                            FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                BannerStyles.indices.forEach { i ->
+                                    val sel = draft.avatarBgUrl.isBlank() && draft.avatarBgStyle == i
+                                    Box(
+                                        Modifier.size(46.dp).clip(CircleShape).background(Brush.linearGradient(listOf(BannerStyles[i].from, BannerStyles[i].to)))
+                                            .then(if (sel) Modifier.border(3.dp, cs.onSurface, CircleShape) else Modifier)
+                                            .bounceClick { draft = draft.copy(avatarBgStyle = i, avatarBgUrl = "") }
+                                    )
+                                }
+                            }
+                        } else {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FlixChip("Upload photo", false, pickBackdrop)
+                                if (draft.avatarBgUrl.isNotBlank()) FlixChip("Remove backdrop", false, { draft = draft.copy(avatarBgUrl = "") })
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            ImagePicker(AniList.PickKind.COVER, setOf(draft.avatarBgUrl), 78.dp, 78.dp, "Search anime") { draft = draft.copy(avatarBgUrl = it) }
+                        }
+                    }
+                    EditTab.STYLE -> {
+                        Text("Accent colour", Modifier.padding(bottom = 10.dp), fontWeight = FontWeight.Bold)
+                        FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            FlixChip("Auto", draft.accent == 0, { draft = draft.copy(accent = 0) })
+                            ProfileAccents.forEach { c ->
+                                Box(
+                                    Modifier.size(38.dp).clip(CircleShape).background(Color(c))
+                                        .then(if (draft.accent == c) Modifier.border(3.dp, cs.onSurface, CircleShape) else Modifier)
+                                        .bounceClick { draft = draft.copy(accent = c) }
+                                )
+                            }
+                        }
+                        Text("Avatar shape", Modifier.padding(top = 18.dp, bottom = 10.dp), fontWeight = FontWeight.Bold)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            FlixChip("Circle", draft.avatarShape == 0, { draft = draft.copy(avatarShape = 0) })
+                            FlixChip("Rounded square", draft.avatarShape == 1, { draft = draft.copy(avatarShape = 1) })
+                        }
+                    }
+                    EditTab.SECTIONS -> {
+                        listOf(
+                            "stats" to "Stat chips", "favourites" to "Favourite covers", "list" to "My list",
+                            "anime" to "My anime list", "recent" to "Recently viewed"
+                        ).forEach { (k, label) ->
+                            SwitchRow(label, "", k !in draft.hidden) { on -> draft = draft.copy(hidden = if (on) draft.hidden - k else (draft.hidden + k).distinct()) }
                         }
                     }
                     EditTab.COVERS -> {
@@ -1946,27 +1949,6 @@ internal fun ProfileEditorDialog(
                         }
                     }
                 }
-                Spacer(Modifier.height(16.dp))
-                var pinDlg by remember { mutableStateOf<String?>(null) } // "set" | "remove"
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(cs.surfaceContainerHighest)
-                        .clickable { pinDlg = if (draft.locked) "remove" else "set" }.padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(if (draft.locked) Ti.Lock else Ti.LockOpen, null, Modifier.size(22.dp), tint = cs.primary)
-                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                        Text("Profile lock", fontWeight = FontWeight.Bold)
-                        Text(
-                            if (draft.locked) "A PIN is needed to open this profile" else "Ask for a PIN to open this profile",
-                            color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                    Text(if (draft.locked) "On" else "Off", color = cs.primary, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
-                }
-                if (draft.locked) Text(
-                    "Change PIN", Modifier.padding(top = 8.dp, start = 6.dp).clickable { pinDlg = "set" },
-                    color = cs.primary, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge
-                )
                 when (pinDlg) {
                     "set" -> PinSetDialog(onDismiss = { pinDlg = null }, onSet = { pin ->
                         val (h, sl) = com.raman.coverflix.data.ProfileLock.hash(pin)
@@ -1981,6 +1963,16 @@ internal fun ProfileEditorDialog(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun EditRow(title: String, value: String, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+        Text(value, color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
+        Text("›", Modifier.padding(start = 10.dp), color = cs.onSurfaceVariant, style = MaterialTheme.typography.titleLarge)
     }
 }
 
@@ -2148,7 +2140,7 @@ private fun SecurityPage(data: AppData, onBack: () -> Unit) {
                 if (me.locked) {
                     Text(
                         "Change PIN", Modifier.padding(bottom = 10.dp).clickable { dlg = "set" },
-                        color = cs.primary, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge
+                        color = cs.onSurface, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.labelLarge
                     )
                 }
             }
@@ -2166,7 +2158,7 @@ private fun SecurityPage(data: AppData, onBack: () -> Unit) {
                     data.adultUnlocked
                 ) { on -> if (!on) data.updateAdultUnlocked(false) else dlg = "adult-age" }
             }
-            InfoCard("Your PIN is never stored, only a salted hash of it, and only on this device. If you forget it, the only reset is clearing Reikai's storage in Android Settings, which also removes all profiles.")
+            InfoCard(modifier = Modifier.padding(top = 24.dp), text = "Your PIN is never stored, only a salted hash of it, and only on this device. If you forget it, the only reset is clearing Reikai's storage in Android Settings, which also removes all profiles.")
         }
     }
     when (dlg) {

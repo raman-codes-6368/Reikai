@@ -29,9 +29,7 @@ object FlixDims {
     val accentBarWidth = 3.dp
     val accentBarHeight = 18.dp
 
-    val navHeight = 72.dp
-    val navRadius = 44.dp
-    val navSidePad = 18.dp
+    val navHeight = 64.dp
 
     // TV screens are short (~540 dp tall): keep the hero under the fold so the first row peeks in.
     val heroMin get() = if (FlixLayout.isTv) 300.dp else 480.dp
@@ -41,7 +39,7 @@ object FlixDims {
     val heroCircleButton = 48.dp
 }
 
-/** One card look for the whole app: 24dp corners, soft translucent surface, faint hairline (the Saved/Watching/Addons card). */
+/** One card look for the whole app: 24dp corners, solid surface, no outline (the Saved/Watching/Addons card). */
 val FlixCardShape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp)
 
 @androidx.compose.runtime.Composable
@@ -49,12 +47,17 @@ fun Modifier.flixCard(): Modifier {
     val cs = androidx.compose.material3.MaterialTheme.colorScheme
     return this
         .clip(FlixCardShape)
-        .background(cs.surfaceContainer.copy(alpha = 0.7f))
-        .border(0.75.dp, Color.White.copy(alpha = 0.08f), FlixCardShape)
+        .background(cs.surfaceContainer)
 }
 
-/** Muted tier of the text ladder (≈ #73737A on the AMOLED surface): metadata such as year • type. */
-val ColorScheme.mutedText: Color get() = onSurfaceVariant.copy(alpha = 0.68f)
+/** Muted tier of the text ladder: a soft grey so metadata (year, type, hints) sits clearly under titles. */
+val ColorScheme.mutedText: Color get() = onSurfaceVariant
 
 /** Hairline rim for posters and cards: barely-there white on dark. */
 val CardBorderColor = Color.White.copy(alpha = 0.12f)
+
+/** Secondary text colour used everywhere (cards, sheets, player). One value so the whole app dims together. */
+val SubtextGray = Color(0xFF9A9AA3)
+
+/** Radius of every bottom sheet and dialog. */
+val SheetRadius = 28.dp

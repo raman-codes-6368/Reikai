@@ -2,6 +2,9 @@
 
 package com.raman.coverflix.ui
 
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.ui.graphics.Path
@@ -16,6 +19,8 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.systemBars
@@ -188,7 +193,8 @@ private enum class Fit(val label: String, val mode: Int) {
     STRETCH("Stretch", AspectRatioFrameLayout.RESIZE_MODE_FILL)
 }
 
-private data class Hud(val icon: ImageVector, val text: String, val fraction: Float? = null)
+/** [fraction] set = a brightness / volume level (0..1, volume up to 2 with the boost) shown as the side bar; [onRight] picks its edge. */
+private data class Hud(val icon: ImageVector, val text: String, val fraction: Float? = null, val onRight: Boolean = false)
 
 /** How long before an episode ends the next one's sources are searched (well inside the stream cache's lifetime). */
 private const val NEXT_WARM_LEAD_MS = 4 * 60_000L
@@ -386,7 +392,7 @@ private fun TorrentGate(
             }
         }
         if (ctx != null && canSwitch) {
-            PlayerSheet(sources, { sources = false }) {
+            PlayerSheet(sources, { sources = false }, fullscreen = session.mode == WatchMode.FULL) {
                 StreamPickerContent(
                     data, StreamReq(ctx.streamType, ctx.videoId, ctx.label, ctx.episode), ctx.title,
                     { st, subs -> sources = false; onSwitch(st, subs) }, Modifier.fillMaxWidth().weight(1f), onClose = { sources = false }, currentUrl = magnet,
@@ -426,7 +432,7 @@ private fun PlayerLoading(
                     ctx?.title?.name ?: title, color = Color.White, style = MaterialTheme.typography.headlineSmall,
                     fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
-                subLabel(ctx)?.let { Text(it, color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium) }
+                subLabel(ctx)?.let { Text(it, color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium) }
             }
             Row(Modifier.align(Alignment.TopStart).statusBarsPadding().padding(12.dp)) {
                 GlassIconButton(Ti.ArrowLeft, "Back", onBack)
@@ -1052,7 +1058,7 @@ private fun ExoPlayback(
                             if (left) {
                                 bright = (bright + dv).coerceIn(0.02f, 1f)
                                 setBrightness(bright)
-                                showHud(Hud(Ti.Sun, "${(bright * 100).roundToInt()}%", bright))
+                                showHud(Hud(Ti.Sun, "${(bright * 100).roundToInt()}%", bright, onRight = true))
                             } else {
                                 // 0–100 % is the system volume; pushing past the top adds up to +100 % of software gain.
                                 val raw = (vol + boostLevel + dv).coerceIn(0f, 2f)
@@ -1061,7 +1067,7 @@ private fun ExoPlayback(
                                 audio.setStreamVolume(AudioManager.STREAM_MUSIC, (vol * max).roundToInt(), 0)
                                 val extra = (raw - 1f).coerceAtLeast(0f)
                                 if (extra != boostLevel) applyBoost(extra)
-                                showHud(Hud(if (raw <= 0.001f) Ti.VolumeOff else Ti.VolumeOn, "${(raw * 100).roundToInt()}%", raw / 2f))
+                                showHud(Hud(if (raw <= 0.001f) Ti.VolumeOff else Ti.VolumeOn, "${(raw * 100).roundToInt()}%", raw, onRight = false))
                             }
                         }
                     }
@@ -1095,16 +1101,33 @@ private fun ExoPlayback(
 
         // Brightness / volume / seek HUD and the 2× hold pill.
         AnimatedVisibility(
-            visible = hud != null, modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 18.dp),
-            enter = PlayerMotion.popIn(0.82f), exit = PlayerMotion.popOut()
+            visible = hud != null && hud?.fraction == null, modifier = Modifier.align(androidx.compose.ui.BiasAlignment(0f, -0.7f)),
+            enter = scaleIn(spring(0.7f, 500f), initialScale = 0.85f) + slideInVertically(spring(0.8f, 500f)) { -it / 2 },
+            exit = scaleOut(targetScale = 0.9f) + fadeOut(tween(150))
         ) {
             val h = hud
             if (h != null) HudPill(h)
         }
+        // Brightness (left) and volume (right): a tall level bar that springs in from its edge, like CoverPlay.
+        val level = hud?.takeIf { it.fraction != null }
+        // Held in a plain box (no state write while composing) so the bar keeps its content while it slides away.
+        val levelLatch = remember { arrayOfNulls<Hud>(1) }
+        if (level != null) levelLatch[0] = level
+        levelLatch[0]?.let { l ->
+            LevelIndicator(
+                visible = level != null, icon = l.icon, percent = l.text.removeSuffix("%").toIntOrNull() ?: 0,
+                value = l.fraction ?: 0f, onRight = l.onRight, modifier = Modifier.fillMaxSize()
+            )
+        }
         AnimatedVisibility(
-            visible = boost, modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 18.dp),
-            enter = PlayerMotion.popIn(0.8f) + slideInVertically { -it }, exit = PlayerMotion.popOut()
-        ) { HudPill(Hud(Ti.PlayerForward, "2× speed")) }
+            visible = boost, modifier = Modifier.align(androidx.compose.ui.BiasAlignment(0f, -0.7f)),
+            enter = scaleIn(spring(0.7f, 500f), initialScale = 0.85f) + slideInVertically(spring(0.8f, 500f)) { -it / 2 },
+            exit = scaleOut(targetScale = 0.9f) + fadeOut(tween(150))
+        ) {
+            HudPill(Hud(Ti.PlayerForward, "2x")) {
+                Icon(androidx.compose.ui.res.painterResource(com.raman.coverflix.R.drawable.ic_forward_custom), null, Modifier.size(14.dp), tint = Color.White)
+            }
+        }
 
         // Buffering spinner while the controls are hidden (with controls up it replaces the play icon).
         AnimatedVisibility(
@@ -1147,7 +1170,7 @@ private fun ExoPlayback(
                             subLabel(ctx), about.episodeTitle, ctx?.title?.year?.takeIf { it.isNotBlank() && subLabel(ctx) == null },
                             exo.videoSize.height.takeIf { it > 0 }?.let { "${it}p" }, ctx?.source?.takeIf { it.isNotBlank() }
                         ).joinToString("  •  ")
-                        if (line.isNotBlank()) Text(line, color = Color.White.copy(alpha = 0.68f), style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (line.isNotBlank()) Text(line, color = Color.White, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                     if (live) { PlayerLiveBadge(); Spacer(Modifier.width(8.dp)) }
                     if (PlayerPrefs.shows(PlayerButton.PIP)) BarAction(Ti.PictureInPicture, "Picture in picture") { poke(); enterPip() }
@@ -1234,7 +1257,7 @@ private fun ExoPlayback(
                 live = live, playing = playing, buffering = buffering, shownPos = shownPos, dur = dur,
                 progress = if (dur > 0) (shownPos.toFloat() / dur).coerceIn(0f, 1f) else 0f,
                 bufFrac = if (dur > 0) (buf.toFloat() / dur).coerceIn(0f, 1f) else 0f,
-                step = step, series = episodes.order.size > 1 && PlayerPrefs.shows(PlayerButton.PREV_NEXT), hasPrev = previousEp != null, hasNext = nextEp != null,
+                step = step,
                 showRemaining = showRemaining, accent = cs.primary,
                 onToggleRemaining = { poke(); showRemaining = !showRemaining },
                 onMinimize = onBack,
@@ -1243,8 +1266,6 @@ private fun ExoPlayback(
                 onMore = { poke(); panel = Panel.MORE },
                 onPlayPause = { poke(); if (exo.isPlaying) exo.pause() else exo.play() },
                 onSeekBy = { poke(); seekBy(it) },
-                onPrev = { previousEp?.let { playEpisode(it) } },
-                onNext = { nextEp?.let { playEpisode(it) } },
                 onScrub = { f -> scrub = f; poke() },
                 onScrubEnd = { f -> scrub = null; if (f >= 0f && dur > 0) seekToMs((f * dur).toLong()) }
             )
@@ -1370,7 +1391,7 @@ private fun ExoPlayback(
         val portrait = cfg.screenHeightDp > cfg.screenWidthDp
         val panelState = remember { MutableTransitionState(false) }
         val sheet: @Composable BoxScope.() -> Unit = {
-            PlayerSheet(panel != Panel.NONE, { panel = Panel.NONE }, panelState, shown) {
+            PlayerSheet(panel != Panel.NONE, { panel = Panel.NONE }, panelState, shown, fullscreen) {
                 when (shown) {
                     Panel.SOURCES -> if (ctx != null && canSwitch) StreamPickerContent(
                         data, StreamReq(ctx.streamType, ctx.videoId, ctx.label, ctx.episode), ctx.title,
@@ -1386,7 +1407,7 @@ private fun ExoPlayback(
                         Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             StepButton(Ti.Minus, "Slower") { applySpeed((((speed * 20).roundToInt() - 1) / 20f).coerceAtLeast(0.25f)) }
                             Text(
-                                speedLabel(speed), Modifier.weight(1f), color = cs.primary, textAlign = TextAlign.Center,
+                                speedLabel(speed), Modifier.weight(1f), color = cs.onSurface, textAlign = TextAlign.Center,
                                 fontSize = 34.sp, fontWeight = FontWeight.Black
                             )
                             StepButton(Ti.Plus, "Faster") { applySpeed((((speed * 20).roundToInt() + 1) / 20f).coerceAtMost(3f)) }
@@ -1502,31 +1523,28 @@ private fun FullBleedDialog() {
 }
 
 /** Player chrome tokens, shared with the stream list inside the Sources sheet. */
-internal val PlSurface = Color(0xFF16161C)
-internal val PlTile = Color(0xFF20212A)
+internal val PlSurface = Color(0xFF1F1E1C)
+internal val PlTile = Color(0xFF343434)
 internal val PlHairline = Color(0x1FFFFFFF)
-internal val PlSecondary = Color(0xFFA7A7B2)
+internal val PlSecondary = SubtextGray
 internal val PlCapsule = Color(0x66000000)
 internal val PlDisc = Color(0x73000000)
 
 private class TileSpec(val icon: ImageVector, val label: String, val sub: String?, val onClick: () -> Unit)
 
 @Composable
-private fun HudPill(h: Hud) {
+private fun HudPill(h: Hud, icon: (@Composable () -> Unit)? = null) {
+    // Same look as CoverPlay's gesture pill.
     Row(
-        Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.66f)).border(0.75.dp, PlHairline, RoundedCornerShape(50))
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
+        Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.58f)).padding(horizontal = 14.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Icon(h.icon, null, Modifier.size(20.dp), tint = Color.White)
-        h.fraction?.let { f ->
-            val primary = MaterialTheme.colorScheme.primary
-            Box(
-                Modifier.padding(start = 12.dp).width(110.dp).height(5.dp).clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.25f))
-                    .drawBehind { drawRoundRect(primary, size = Size(size.width * f.coerceIn(0f, 1f), size.height), cornerRadius = CornerRadius(size.height / 2)) }
-            )
-        }
-        Text(h.text, Modifier.padding(start = 10.dp), color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
+        if (icon != null) icon() else Icon(h.icon, null, Modifier.size(14.dp), tint = Color.White)
+        Text(
+            h.text, color = Color.White, maxLines = 1,
+            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold, fontSize = 13.sp, letterSpacing = 0.2.sp)
+        )
     }
 }
 
@@ -1560,41 +1578,25 @@ private fun EpisodeStep(icon: ImageVector, description: String, enabled: Boolean
 }
 
 /**
- * Primary play/pause with CoverPlay's motion: a nine-lobed shape that keeps turning (faster while playing), a soft
- * press squeeze, and a 300 ms quarter turn between the play and pause icons.
+ * Primary play/pause: just the icon on the video, no disc behind it. Play and pause cross-fade with a small scale,
+ * and the whole control squeezes a little under the finger.
  */
 @Composable
 private fun PlayDisc(playing: Boolean, buffering: Boolean, size: Dp = 56.dp, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    val spin = remember { Animatable(0f) }
-    LaunchedEffect(playing) {
-        val period = if (playing) 22_000 else 44_000
-        while (true) {
-            spin.animateTo(spin.value + 360f, tween(period, easing = LinearEasing))
-            spin.snapTo(spin.value % 360f)
-        }
-    }
-    val t by animateFloatAsState(if (playing) 1f else 0f, tween(300, easing = FastOutSlowInEasing), label = "playPause")
-    val shape = remember { Path() }
-    Box(
-        modifier.size(size).bounceClick(onClick).clip(CircleShape)
-            .drawBehind {
-                val r = this.size.minDimension / 2f
-                shape.reset()
-                for (i in 0..180) {
-                    val a = i / 180f * 2f * PI.toFloat()
-                    val d = r * (0.93f + 0.07f * cos(9f * a))
-                    val x = center.x + d * cos(a); val y = center.y + d * sin(a)
-                    if (i == 0) shape.moveTo(x, y) else shape.lineTo(x, y)
-                }
-                shape.close()
-                rotate(spin.value) { drawPath(shape, Color.White.copy(alpha = 0.94f)) }
-            },
-        Alignment.Center
-    ) {
-        if (buffering) FlixSpinner(Modifier.size(size * 0.46f), color = Color.Black, strokeWidth = 2.5.dp)
+    val t by animateFloatAsState(if (playing) 1f else 0f, tween(220, easing = FastOutSlowInEasing), label = "playPause")
+    Box(modifier.size(size).bounceClick(onClick).clip(CircleShape), Alignment.Center) {
+        if (buffering) FlixSpinner(Modifier.size(size * 0.6f), color = Color.White, strokeWidth = 3.dp)
         else {
-            Icon(Ti.Play, if (playing) null else "Play", Modifier.size(size * 0.46f).graphicsLayer { rotationZ = 90f * t; alpha = 1f - t }, tint = Color.Black)
-            Icon(Ti.Pause, if (playing) "Pause" else null, Modifier.size(size * 0.46f).graphicsLayer { rotationZ = 90f * t - 90f; alpha = t }, tint = Color.Black)
+            Icon(
+                Ti.Play, if (playing) null else "Play",
+                Modifier.size(size * 0.84f).graphicsLayer { val k = 1f - 0.25f * t; scaleX = k; scaleY = k; alpha = 1f - t },
+                tint = Color.White
+            )
+            Icon(
+                Ti.Pause, if (playing) "Pause" else null,
+                Modifier.size(size * 0.84f).graphicsLayer { val k = 0.75f + 0.25f * t; scaleX = k; scaleY = k; alpha = t },
+                tint = Color.White
+            )
         }
     }
 }
@@ -1666,31 +1668,75 @@ private fun SeekBar(
     )
 }
 
+/** Width of the side panel in landscape; every player window shares it. */
+internal const val PlayerSheetWidthDp = 340f
+
 /**
- * Side panel over the video: slides in from the right, full height. Tap outside or swipe it right to dismiss.
+ * Panels over the video. Portrait (the watch page): a bottom sheet that slides up, drag it down to dismiss.
+ * Landscape full screen: a side panel that slides in from the right, swipe it right to dismiss. Tap outside closes both.
  */
+private val LocalBottomPanel = androidx.compose.runtime.compositionLocalOf { false }
+
 @Composable
 private fun BoxScope.PlayerSheet(
     visible: Boolean, onClose: () -> Unit,
     state: MutableTransitionState<Boolean> = remember { MutableTransitionState(false) },
     page: Any = Unit,
+    fullscreen: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
     state.targetState = visible
     val cfg = LocalConfiguration.current
-    val portrait = cfg.screenHeightDp > cfg.screenWidthDp
-    val width = if (portrait) minOf(cfg.screenWidthDp * 0.88f, 400f) else minOf(cfg.screenWidthDp * 0.55f, 400f)
+    // Full screen always uses the side panel, even while the screen still reports a portrait shape.
+    val portrait = !fullscreen && cfg.screenHeightDp > cfg.screenWidthDp
+    // One standard size for every player window (CoverPlay): a 340dp side sheet, or a bottom sheet at 58% of the height.
+    val width = minOf(cfg.screenWidthDp * 0.9f, PlayerSheetWidthDp)
+    val sheetHeight = (cfg.screenHeightDp * 0.58f).coerceIn(380f, 580f).coerceAtMost(cfg.screenHeightDp * 0.9f)
     // The scrim needs its own state. Sharing [state] with the panel let the shorter fade mark the whole sheet as closed
     // while the panel was still sliding, which tore the dialog down half way.
     val scrimState = remember { MutableTransitionState(false) }
     scrimState.targetState = visible
     AnimatedVisibility(scrimState, Modifier.fillMaxSize(), enter = fadeIn(FlixMotion.tweenFor(200)), exit = fadeOut(FlixMotion.tweenFor(200))) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.4f)).scrimClickable { onClose() })
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)).scrimClickable { onClose() })
     }
     var drag by remember { mutableFloatStateOf(0f) }
     // A swiped-away panel keeps its offset while it leaves (no jump back); reset on the next open.
     LaunchedEffect(visible) { if (visible) drag = 0f }
-    val shape = RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp)
+    // Same content animation for both shapes: moving between panels (Subtitles → Online, More → Speed) fades the new one in.
+    val appear = remember(page) { Animatable(0f) }
+    LaunchedEffect(page) { appear.animateTo(1f, tween(180)) }
+    if (portrait) {
+        // Watch page: a bottom sheet, the same shape as every dialog in the app.
+        val topShape = RoundedCornerShape(topStart = SheetRadius, topEnd = SheetRadius)
+        AnimatedVisibility(
+            state, Modifier.align(Alignment.BottomCenter),
+            enter = slideInVertically(tween(300, easing = FastOutSlowInEasing)) { it },
+            exit = slideOutVertically(tween(220, easing = FastOutLinearInEasing)) { it }
+        ) {
+            Column(
+                Modifier.widthIn(max = 560.dp).fillMaxWidth().heightIn(max = sheetHeight.dp)
+                    .graphicsLayer { translationY = drag }
+                    .clip(topShape).background(PlSurface)
+                    .scrimClickable { }
+                    .navigationBarsPadding()
+            ) {
+                Box(
+                    Modifier.fillMaxWidth().height(28.dp).pointerInput(Unit) {
+                        detectVerticalDragGestures(
+                            onDragEnd = { if (drag > 96.dp.toPx()) onClose() else drag = 0f },
+                            onDragCancel = { drag = 0f }
+                        ) { change, dy -> change.consume(); drag = (drag + dy).coerceAtLeast(0f) }
+                    },
+                    Alignment.Center
+                ) { Box(Modifier.width(40.dp).height(4.dp).clip(CircleShape).background(PlSecondary.copy(alpha = 0.4f))) }
+                Column(Modifier.weight(1f, fill = false).graphicsLayer { alpha = appear.value; translationY = (1f - appear.value) * 16.dp.toPx() }) {
+                    CompositionLocalProvider(LocalBottomPanel provides true) { content() }
+                }
+            }
+        }
+        return
+    }
+    val shape = RoundedCornerShape(topStart = SheetRadius, bottomStart = SheetRadius)
     AnimatedVisibility(
         state, Modifier.align(Alignment.CenterEnd),
         enter = PlayerMotion.panelEnter,
@@ -1711,9 +1757,6 @@ private fun BoxScope.PlayerSheet(
                 .windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Vertical))
                 .padding(top = 14.dp)
         ) {
-            // Moving between panels (Subtitles → Online, More → Speed) fades the new one in.
-            val appear = remember(page) { Animatable(0f) }
-            LaunchedEffect(page) { appear.animateTo(1f, tween(180)) }
             Column(Modifier.weight(1f).graphicsLayer { alpha = appear.value; translationX = (1f - appear.value) * 24.dp.toPx() }) { content() }
         }
     }
@@ -1724,7 +1767,15 @@ private fun ColumnScope.PanelScaffold(
     title: String, onClose: () -> Unit, onBack: (() -> Unit)? = null, scroll: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    Row(
+    if (LocalBottomPanel.current) Row(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // Bottom sheet: centred title; a back arrow only when this panel was opened from another one.
+        Box(Modifier.size(38.dp)) { if (onBack != null) PlIconButton(Ti.ArrowLeft, "Back", onBack) }
+        Text(title, Modifier.weight(1f), color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+        Spacer(Modifier.size(38.dp))
+    } else Row(
         Modifier.fillMaxWidth().padding(start = if (onBack != null) 12.dp else 22.dp, end = 12.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -1733,7 +1784,7 @@ private fun ColumnScope.PanelScaffold(
         PlIconButton(Ti.X, "Close", onClose)
     }
     Column(
-        (if (scroll) Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()) else Modifier.weight(1f))
+        (if (scroll) Modifier.weight(1f, fill = false).flixVerticalScroll(rememberScrollState()) else Modifier.weight(1f))
             .fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 16.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) { content() }
@@ -1770,21 +1821,17 @@ private fun <T> SheetGrid(items: List<T>, cols: Int, item: @Composable (T, Modif
     }
 }
 
-/** Pill chip: accent when chosen, outlined otherwise. */
+/** Pill chip: filled with the accent when chosen, flat grey otherwise (same look as [FlixChip]). */
 @Composable
 internal fun PlChip(text: String, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
-    val bg by animateColorAsState(if (selected) cs.primary.copy(alpha = 0.22f) else Color(0x14FFFFFF), FlixMotion.tweenFor(160), label = "plChipBg")
-    val shape = RoundedCornerShape(50)
+    val bg by animateColorAsState(if (selected) cs.primary else PlTile, FlixMotion.tweenFor(160), label = "plChipBg")
+    val fg by animateColorAsState(if (selected) cs.onPrimary else Color.White, FlixMotion.tweenFor(160), label = "plChipFg")
     Box(
-        modifier.bounceClick(onClick).heightIn(min = 44.dp).clip(shape).background(bg)
-            .border(1.dp, if (selected) cs.primary else Color(0x1FFFFFFF), shape).padding(horizontal = 14.dp),
+        modifier.bounceClick(onClick).heightIn(min = 44.dp).clip(RoundedCornerShape(50)).background(bg).padding(horizontal = 16.dp),
         Alignment.Center
     ) {
-        Text(
-            text, color = if (selected) cs.primary else PlSecondary, fontSize = 14.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, maxLines = 1
-        )
+        Text(text, color = fg, fontSize = 14.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1)
     }
 }
 
@@ -1851,7 +1898,7 @@ private fun SheetSlider(label: String, shown: String, value: Float, range: Close
         Box(Modifier.weight(1f)) { SheetLabel(label) }
         Text(shown, Modifier.padding(end = 8.dp, bottom = 4.dp), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
     }
-    androidx.compose.material3.Slider(value.coerceIn(range.start, range.endInclusive), onChange, Modifier.padding(horizontal = 8.dp), valueRange = range)
+    FlixSlider(value.coerceIn(range.start, range.endInclusive), onChange, Modifier.padding(horizontal = 8.dp), valueRange = range)
 }
 
 /** Which buttons the player shows, their labels and the dimming behind them. */
@@ -1942,9 +1989,9 @@ private fun mediaItemFor(url: String, ctx: PlayCtx?): MediaItem {
 @Composable
 private fun InlineControls(
     live: Boolean, playing: Boolean, buffering: Boolean, shownPos: Long, dur: Long, progress: Float, bufFrac: Float,
-    step: Int, series: Boolean, hasPrev: Boolean, hasNext: Boolean, showRemaining: Boolean, accent: Color,
+    step: Int, showRemaining: Boolean, accent: Color,
     onToggleRemaining: () -> Unit, onMinimize: () -> Unit, onFullscreen: () -> Unit, onPip: () -> Unit, onMore: () -> Unit,
-    onPlayPause: () -> Unit, onSeekBy: (Int) -> Unit, onPrev: () -> Unit, onNext: () -> Unit,
+    onPlayPause: () -> Unit, onSeekBy: (Int) -> Unit,
     onScrub: (Float) -> Unit, onScrubEnd: (Float) -> Unit
 ) {
     Box(Modifier.fillMaxSize()) {
@@ -1963,11 +2010,9 @@ private fun InlineControls(
         }
 
         Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            if (series) EpisodeStep(Ti.SkipPrevious, "Previous episode", hasPrev, 44.dp) { onPrev() }
             if (!live && PlayerPrefs.shows(PlayerButton.SEEK)) SeekDisc(false, step, 50.dp) { onSeekBy(-step) }
             PlayDisc(playing, buffering, 54.dp, onClick = onPlayPause)
             if (!live && PlayerPrefs.shows(PlayerButton.SEEK)) SeekDisc(true, step, 50.dp) { onSeekBy(step) }
-            if (series) EpisodeStep(Ti.SkipNext, "Next episode", hasNext, 44.dp) { onNext() }
         }
 
         Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 12.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {

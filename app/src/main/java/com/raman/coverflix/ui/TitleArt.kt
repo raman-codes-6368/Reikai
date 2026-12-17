@@ -29,15 +29,17 @@ import com.raman.coverflix.data.Title
 @Composable
 fun TitleArt(t: Title, landscape: Boolean, modifier: Modifier = Modifier) {
     val own = remember(t.key, t.poster, t.backdrop, landscape) { ArtFallback.direct(t, landscape) }
-    var found by remember(t.key, landscape) { mutableStateOf<String?>(null) }
+    var found by remember(t.key, landscape) { mutableStateOf<List<String>>(emptyList()) }
+    var searched by remember(t.key, landscape) { mutableStateOf(false) }
     var index by remember(own) { mutableIntStateOf(0) }
-    val url = own.getOrNull(index) ?: found
+    val all = remember(own, found) { (own + found).distinct() }
+    val url = all.getOrNull(index)
     var loaded by remember(url) { mutableStateOf(false) }
     var failed by remember(url) { mutableStateOf(false) }
     val exhausted = index >= own.size
 
     LaunchedEffect(t.key, landscape, exhausted) {
-        if (exhausted && found == null) found = ArtFallback.search(t, landscape)
+        if (exhausted && !searched) { searched = true; found = ArtFallback.search(t, landscape) }
     }
 
     Box(modifier, Alignment.Center) {
@@ -49,7 +51,7 @@ fun TitleArt(t: Title, landscape: Boolean, modifier: Modifier = Modifier) {
         if (url != null) AsyncImage(
             model = url, contentDescription = t.name, contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize(),
             onSuccess = { loaded = true },
-            onError = { failed = true; if (index < own.size) index++ }
+            onError = { failed = true; if (index < all.size) index++ }
         )
     }
 }

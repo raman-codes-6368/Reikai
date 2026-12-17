@@ -177,8 +177,8 @@ internal fun EpisodeBrowser(
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterEnd) {
         val shape = RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp)
         Column(
-            Modifier.widthIn(max = 380.dp).fillMaxWidth(0.88f).fillMaxHeight()
-                .clip(shape).background(PlSurface.copy(alpha = 0.97f))
+            Modifier.widthIn(max = PlayerSheetWidthDp.dp).fillMaxWidth(0.88f).fillMaxHeight()
+                .clip(shape).background(PlSurface)
                 .scrimClickable { }
         ) {
             Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 12.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -198,7 +198,7 @@ internal fun EpisodeBrowser(
                 LaunchedEffect(episodes.selected) {
                     listState.scrollToItem(episodes.shown.indexOfFirst { it.request.id == currentId }.coerceAtLeast(0))
                 }
-                LazyColumn(
+                FlixLazyColumn(
                     Modifier.fillMaxWidth().weight(1f).padding(horizontal = 12.dp), state = listState,
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {

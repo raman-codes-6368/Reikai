@@ -21,13 +21,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.raman.coverflix.data.AppData
 import com.raman.coverflix.manga.*
+import com.raman.coverflix.data.MangaMeta
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.background
 import kotlinx.coroutines.launch
 
-private val sections = listOf("Library", "Updates", "History", "Downloads")
+private val librarySections = listOf("Library", "Updates", "History", "Downloads")
 
-/** The Manga tab. */
+/**
+ * The Manga tab, laid out like Movies and Anime: a hero on top, then shelves (your reading, then trending / popular /
+ * top rated from AniList and MyAnimeList), glass top bar with Sources, Library and Search.
+ */
 @Composable
-fun MangaScreen(data: AppData, gridState: LazyGridState, open: (MangaRoute) -> Unit, onSources: () -> Unit) {
+fun MangaScreen(data: AppData, listState: androidx.compose.foundation.lazy.LazyListState, open: (MangaRoute) -> Unit) {
     val ctx = LocalContext.current
     MangaPrefs.init(ctx)
     MangaRepos.init(ctx)
@@ -37,15 +43,141 @@ fun MangaScreen(data: AppData, gridState: LazyGridState, open: (MangaRoute) -> U
         MangaDownloads.load(ctx)
         MangaHost.get(ctx).ensureLoaded()
     }
-    var section by rememberSaveable { mutableIntStateOf(0) }
-    Column(Modifier.fillMaxSize()) {
-        FlixTopBar("Manga", 1f) {
-            GlassIconButton(Ti.Search, "Search manga", { open(MangaRoute.Search()) }, solid = 1f)
+    LaunchedEffect(Unit) { MangaFeed.load() }
+    val scope = rememberCoroutineScope()
+    var searching by remember { mutableStateOf(false) }
+    androidx.activity.compose.BackHandler(enabled = searching) { searching = false }
+    var info by remember { mutableStateOf<com.raman.coverflix.data.MangaInfo?>(null) }
+    val openInfo: (com.raman.coverflix.data.Title) -> Unit = { t -> MangaFeed.find(t.key)?.let { info = it } }
+
+    val shelves = MangaFeed.shelves
+    val heroTitles = remember(shelves) { shelves.firstOrNull()?.titles.orEmpty().filter { it.poster != null }.take(8) }
+    val pager = androidx.compose.foundation.pager.rememberPagerState(pageCount = { heroTitles.size })
+    val library = if (MangaStore.loadedProfile == profile) MangaStore.library else emptyList()
+    val resuming = library.filter { it.lastRead > 0 && it.nextUnread() != null }.sortedByDescending { it.lastRead }.take(20)
+    val fresh = library.filter { it.unread > 0 }.sortedByDescending { it.updatedAt }.take(20)
+
+    Box(Modifier.fillMaxSize()) {
+        HeroFeed(
+            listState, "Manga", "Trending, popular & your library", Ti.Book,
+            refreshing = MangaFeed.loading && shelves.isNotEmpty(), onRefresh = { scope.launch { MangaFeed.load(force = true) } },
+            topActions = { solid ->
+                GlassIconButton(Ti.Puzzle, "Install sources", { open(MangaRoute.Extensions) }, solid = solid)
+                GlassIconButton(Ti.Stack, "Library", { open(MangaRoute.Library) }, solid = solid)
+                GlassIconButton(Ti.Search, "Search manga", { searching = true }, solid = solid)
+            },
+            hero = { h, stretch, off ->
+                HeroPager(heroTitles, h, stretch, off, pager, data, openInfo, preferPoster = true, manga = true)
+            }
+        ) {
+            if (resuming.isNotEmpty()) item(key = "continue-reading") {
+                LibraryShelf("Continue reading", resuming, open, badge = { it.unread.takeIf { n -> n > 0 }?.let { n -> "$n new" } }) { open(MangaRoute.Library) }
+            }
+            if (fresh.isNotEmpty()) item(key = "new-chapters") {
+                LibraryShelf("New chapters", fresh, open, badge = { it.unread.toString() }) { open(MangaRoute.Library) }
+            }
+            if (library.isNotEmpty()) item(key = "library") {
+                LibraryShelf("Your library", library.sortedByDescending { it.addedAt }.take(24), open, badge = { null }) { open(MangaRoute.Library) }
+            } else if (MangaStore.loadedProfile == profile) item(key = "empty-library") {
+                MangaGetStarted(open)
+            }
+            item(key = "genres") {
+                BrowseChips("Browse by genre", MangaMeta.genreNames) { i ->
+                    MangaFeed.pendingSearch = MangaMeta.genreNames[i]; searching = true
+                }
+            }
+            if (shelves.isEmpty() && MangaFeed.loading) {
+                item(key = "sk1") { SkeletonRow() }
+                item(key = "sk2") { SkeletonRow() }
+                item(key = "sk3") { SkeletonRow() }
+            }
+            shelves.forEach { shelf ->
+                item(key = "shelf-${shelf.name}") { SectionRow(shelf.name, shelf.titles, openInfo) }
+            }
+            if (MangaFeed.failed && !MangaFeed.loading) item(key = "retry") {
+                Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Note("Couldn’t load manga. Check your connection and try again.")
+                    BouncyButton("Retry", Ti.Refresh, { scope.launch { MangaFeed.load(force = true) } })
+                }
+            }
         }
-        ChipScroller { sections.forEachIndexed { i, s -> FlixChip(s, section == i, { section = i }) } }
+        if (searching) SearchOverlay {
+            val start = remember { MangaFeed.pendingSearch.also { MangaFeed.pendingSearch = "" } }
+            SearchScreen(data, SearchScope.MANGA, onBack = { searching = false }, onOpen = openInfo, initialQuery = start)
+        }
+    }
+    info?.let { m -> MangaInfoDialog(m, { info = null }, { info = null; open(MangaRoute.Search(m.title)) }) }
+}
+
+/** A shelf of titles from the library: fixed-height cards so the page never jumps while you scroll. */
+@Composable
+private fun LibraryShelf(title: String, list: List<Manga>, open: (MangaRoute) -> Unit, badge: (Manga) -> String?, onSeeAll: () -> Unit) {
+    Column(Modifier.padding(top = FlixDims.sectionGap)) {
+        SectionHeaderRow(title, onSeeAll = onSeeAll)
+        androidx.compose.foundation.lazy.LazyRow(
+            contentPadding = PaddingValues(horizontal = FlixDims.screenPad), horizontalArrangement = Arrangement.spacedBy(FlixDims.cardGap)
+        ) {
+            items(list, key = { it.key }) { m ->
+                val next = m.nextUnread()
+                Column(Modifier.width(if (FlixUiPrefs.compactPosters) FlixDims.posterWidthCompact else FlixDims.posterWidth).bounceClick {
+                    open(if (title == "Continue reading" && next != null) MangaRoute.Reader(m.key, next.url) else MangaRoute.Details(m.key))
+                }) {
+                    Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f)) {
+                        MangaCover(m.thumbnail, m.sourceId, m.title, Modifier.fillMaxSize())
+                        badge(m)?.let { b ->
+                            androidx.compose.material3.Text(
+                                b, Modifier.align(Alignment.TopEnd).padding(6.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
+                                    .background(MaterialTheme.colorScheme.primary).padding(horizontal = 8.dp, vertical = 2.dp),
+                                color = MaterialTheme.colorScheme.onPrimary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    CardCaption(
+                        m.title, next?.name ?: m.statusLabel, MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Light), Modifier.padding(top = FlixDims.small, start = 2.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MangaGetStarted(open: (MangaRoute) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Row(
+        Modifier.padding(start = 20.dp, end = 20.dp, top = 22.dp).fillMaxWidth().clip(androidx.compose.foundation.shape.RoundedCornerShape(28.dp))
+            .background(cs.surfaceContainer).bounceClick { open(MangaRoute.Extensions) }.padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(Modifier.size(46.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp)).background(cs.primaryContainer), Alignment.Center) {
+            androidx.compose.material3.Icon(Ti.Puzzle, null, Modifier.size(24.dp), tint = cs.onPrimaryContainer)
+        }
+        Column(Modifier.weight(1f).padding(start = 14.dp)) {
+            Text("Install manga sources", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
+            Text("Add an extension repository, install a source, then save titles to read them here", color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        }
+        androidx.compose.material3.Icon(Ti.ChevronRight, null, tint = cs.onSurfaceVariant)
+    }
+}
+
+/** Your library, new chapters, reading history and downloads. Opened from the Manga tab's Library button. */
+@Composable
+fun MangaLibraryScreen(data: AppData, open: (MangaRoute) -> Unit, onBack: () -> Unit) {
+    val ctx = LocalContext.current
+    val profile = data.activeProfileId
+    LaunchedEffect(profile) {
+        MangaStore.load(ctx, profile)
+        MangaDownloads.load(ctx)
+    }
+    var section by rememberSaveable { mutableIntStateOf(0) }
+    val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+    Column(Modifier.fillMaxSize()) {
+        MangaHeader("Library", null, onBack)
+        ChipScroller { librarySections.forEachIndexed { i, s -> FlixChip(s, section == i, { section = i }) } }
         if (MangaStore.loadedProfile != profile) Loading()
         else when (section) {
-            0 -> LibraryGrid(gridState, open, onSources)
+            0 -> LibraryGrid(gridState, open) { open(MangaRoute.Extensions) }
             1 -> UpdatesList(open)
             2 -> HistoryList(open)
             else -> DownloadsList()
@@ -57,10 +189,10 @@ private fun filtered(list: List<Manga>): List<Manga> {
     fun pass(f: TriFilter, v: Boolean) = f == TriFilter.OFF || (f == TriFilter.YES) == v
     val out = list.filter { m ->
         pass(MangaPrefs.filterDownloaded, MangaDownloads.count(m.key) > 0) &&
-            pass(MangaPrefs.filterUnread, m.unread > 0) &&
-            pass(MangaPrefs.filterStarted, m.started) &&
-            pass(MangaPrefs.filterBookmarked, m.chapters.any { it.bookmark }) &&
-            pass(MangaPrefs.filterCompleted, m.status == eu.kanade.tachiyomi.source.model.SManga.COMPLETED)
+                pass(MangaPrefs.filterUnread, m.unread > 0) &&
+                pass(MangaPrefs.filterStarted, m.started) &&
+                pass(MangaPrefs.filterBookmarked, m.chapters.any { it.bookmark }) &&
+                pass(MangaPrefs.filterCompleted, m.status == eu.kanade.tachiyomi.source.model.SManga.COMPLETED)
     }
     val sorted = when (MangaPrefs.sort) {
         LibrarySort.TITLE -> out.sortedBy { it.title.lowercase() }
@@ -87,22 +219,22 @@ private fun LibraryGrid(state: LazyGridState, open: (MangaRoute) -> Unit, onBrow
     val resume = all.filter { it.lastRead > 0 && it.nextUnread() != null }.maxByOrNull { it.lastRead }
     val list = MangaPrefs.display == LibraryDisplay.LIST
 
-    LazyVerticalGrid(
+    FlixLazyVerticalGrid(
         if (list) androidx.compose.foundation.lazy.grid.GridCells.Fixed(1) else mangaGrid(),
         Modifier.fillMaxSize(), state = state,
-        contentPadding = PaddingValues(start = FlixDims.screenPad, end = FlixDims.screenPad, bottom = 150.dp),
+        contentPadding = PaddingValues(start = FlixDims.screenPad, end = FlixDims.screenPad, bottom = 96.dp),
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     DialogSearchField(query, { query = it }, "Search your library", Modifier.weight(1f))
-                    GlassIconButton(Ti.Category, "Sort and filter", { options = true }, solid = 1f)
+                    GlassIconButton(Ti.Filter2, "Sort and filter", { options = true }, solid = 1f)
                     GlassIconButton(Ti.Refresh, "Update library", {
                         scope.launch { MangaStore.updateLibrary(ctx, category.takeIf { it > 0 }) }
                     }, solid = 1f)
                 }
-                MangaStore.updating?.let { Text("Updating $it", color = MaterialTheme.colorScheme.primary, maxLines = 1, style = MaterialTheme.typography.labelMedium) }
+                MangaStore.updating?.let { Text("Updating $it", color = MaterialTheme.colorScheme.onSurface, maxLines = 1, style = MaterialTheme.typography.labelMedium) }
                 if (MangaStore.updating == null && MangaStore.updateErrors > 0)
                     Text("${MangaStore.updateErrors} titles couldn’t be updated", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
                 if (MangaStore.categories.isNotEmpty()) Row(
@@ -120,7 +252,7 @@ private fun LibraryGrid(state: LazyGridState, open: (MangaRoute) -> Unit, onBrow
                     ) {
                         MangaCover(resume.thumbnail, resume.sourceId, resume.title, Modifier.size(52.dp, 76.dp))
                         Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-                            Text("Continue reading", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                            Text("Continue reading", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                             Text(resume.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = FontWeight.Bold)
                             Text(next.name, maxLines = 1, color = MaterialTheme.colorScheme.mutedText, style = MaterialTheme.typography.bodySmall)
                         }
@@ -160,9 +292,9 @@ fun MangaRow(m: Manga, title: String, subtitle: String, trailing: @Composable ()
 }
 
 @Composable
-private fun PaddedList(content: LazyListScope.() -> Unit) = LazyColumn(
+private fun PaddedList(content: LazyListScope.() -> Unit) = FlixLazyColumn(
     Modifier.fillMaxSize(),
-    contentPadding = PaddingValues(start = FlixDims.screenPad, end = FlixDims.screenPad, top = 6.dp, bottom = 150.dp),
+    contentPadding = PaddingValues(start = FlixDims.screenPad, end = FlixDims.screenPad, top = 6.dp, bottom = 96.dp),
     verticalArrangement = Arrangement.spacedBy(10.dp), content = content
 )
 

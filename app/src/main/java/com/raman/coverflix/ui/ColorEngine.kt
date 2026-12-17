@@ -22,7 +22,7 @@ val AnimeYellow = ReikaiRed
 val LiveCyan = ReikaiRed
 val ProfileWhite = ReikaiWhite
 /** Every tab, Profile and Settings included, uses the icon's red. */
-val TabAccents = listOf(ReikaiRed, ReikaiRed, ReikaiRed, ReikaiRed)
+val TabAccents = List(5) { ReikaiRed }
 
 val DefaultSeedColor = MoviesRed
 
@@ -46,49 +46,17 @@ fun Color.hueDegrees(): Float = toHsl().h
 
 class ThemePreset(val id: String, val label: String, val seed: Color)
 
+/** Eight primary accents only: the brand red, then the classic primaries plus white. */
 val ThemePresets: List<ThemePreset> = listOf(
-    ThemePreset("reikai", "Reikai", ReikaiRed),
-    ThemePreset("mono", "Mono", Color(0xFFF2F2F3)),
+    ThemePreset("reikai", "Red", DefaultSeedColor),
+    ThemePreset("mono", "White", Color(0xFFF2F2F3)),
+    ThemePreset("blue", "Blue", Color(0xFF3B82F6)),
+    ThemePreset("green", "Green", Color(0xFF22C55E)),
+    ThemePreset("yellow", "Yellow", Color(0xFFFACC15)),
+    ThemePreset("orange", "Orange", Color(0xFFFB923C)),
     ThemePreset("violet", "Violet", Color(0xFFA78BFA)),
-    ThemePreset("indigo", "Indigo", Color(0xFF818CF8)),
-    ThemePreset("sky", "Sky", Color(0xFF38BDF8)),
-    ThemePreset("emerald", "Emerald", Color(0xFF34D399)),
-    ThemePreset("amber", "Amber", Color(0xFFFBBF24)),
-    ThemePreset("ember", "Ember", Color(0xFFFB923C)),
-    ThemePreset("rose", "Rose", Color(0xFFFB7185)),
-    ThemePreset("lime", "Lime", Color(0xFFA4C400)),
-    ThemePreset("green", "Green", Color(0xFF60A917)),
-    ThemePreset("retro-emerald", "Retro Emerald", Color(0xFF008A00)),
-    ThemePreset("teal", "Teal", Color(0xFF00ABA9)),
-    ThemePreset("cyan", "Cyan", Color(0xFF1BA1E2)),
-    ThemePreset("cobalt", "Cobalt", Color(0xFF0050EF)),
-    ThemePreset("retro-indigo", "Retro Indigo", Color(0xFF6A00FF)),
-    ThemePreset("retro-violet", "Retro Violet", Color(0xFFAA00FF)),
-    ThemePreset("pink", "Pink", Color(0xFFF472D0)),
-    ThemePreset("magenta", "Magenta", Color(0xFFD80073)),
-    ThemePreset("crimson", "Crimson", Color(0xFFA20025)),
-    ThemePreset("red", "Red", Color(0xFFE51400)),
-    ThemePreset("orange", "Orange", Color(0xFFFA6800)),
-    ThemePreset("retro-amber", "Retro Amber", Color(0xFFF0A30A)),
-    ThemePreset("yellow", "Yellow", Color(0xFFE3C800)),
-    ThemePreset("brown", "Brown", Color(0xFF825A2C)),
-    ThemePreset("olive", "Olive", Color(0xFF6D8764)),
-    ThemePreset("steel", "Steel", Color(0xFF647687)),
-    ThemePreset("mauve", "Mauve", Color(0xFF76608A)),
-    ThemePreset("taupe", "Taupe", Color(0xFF87794E)),
+    ThemePreset("pink", "Pink", Color(0xFFF472B6)),
 )
-
-enum class ThemeChoice(val label: String) {
-    SYSTEM("System"),
-    LIGHT("Light"),
-    DARK("Dark"),
-    AMOLED("AMOLED");
-
-    companion object {
-        /** Dark-only. The default (nothing saved yet) is AMOLED black, like the Reikai icon; "DARK" is regular dark. */
-        fun fromName(name: String?): ThemeChoice = if (name == null || name == AMOLED.name) AMOLED else DARK
-    }
-}
 
 val DynamicColorAvailable: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
@@ -145,32 +113,12 @@ private class SurfaceLadder(
     val surfaceVariant: Color
 )
 
-private fun surfaceLadder(hue: Float, sat: Float, mode: ThemeMode): SurfaceLadder {
-    fun n(l: Float, sMul: Float = 1f) = hsl(hue, sat * sMul, l)
-    return when (mode) {
-        ThemeMode.LIGHT -> SurfaceLadder(
-            bg = n(0.935f), lowest = Color.White, low = n(0.985f, 0.6f), container = n(0.968f),
-            high = n(0.996f, 0.4f), highest = n(0.948f),
-            outline = n(0.42f, 0.6f), outlineVariant = n(0.835f, 0.8f),
-            onSurface = n(0.09f), onSurfaceVariant = n(0.27f, 0.7f),
-            surfaceVariant = n(0.90f)
-        )
-        ThemeMode.AMOLED -> SurfaceLadder(
-            bg = Color.Black, lowest = Color.Black, low = n(0.050f), container = n(0.080f),
-            high = n(0.118f), highest = n(0.165f),
-            outline = n(0.58f, 0.7f), outlineVariant = n(0.26f, 0.7f),
-            onSurface = n(0.93f), onSurfaceVariant = n(0.80f, 0.7f),
-            surfaceVariant = n(0.20f)
-        )
-        ThemeMode.DARK -> SurfaceLadder(
-            bg = n(0.068f), lowest = n(0.042f), low = n(0.098f), container = n(0.128f),
-            high = n(0.170f), highest = n(0.220f),
-            outline = n(0.60f, 0.7f), outlineVariant = n(0.29f, 0.7f),
-            onSurface = n(0.93f), onSurfaceVariant = n(0.80f, 0.7f),
-            surfaceVariant = n(0.22f)
-        )
-    }
-}
+/**
+ * Three clearly separated, neutral layers so depth reads without blur, shadows or outlines:
+ * page (black) -> cards, sheets and dialogs (very dark) -> buttons, chips and fields (clearly lighter).
+ */
+private fun surfaceLadder(mode: ThemeMode): SurfaceLadder =
+    if (mode == ThemeMode.AMOLED) NeutralAmoled else NeutralDark
 
 /**
  * Applies one tonal surface ladder to a scheme. Material 3 components read every surface role, so the ladder
@@ -199,16 +147,16 @@ private fun ColorScheme.withLadderRoles(l: SurfaceLadder): ColorScheme = copy(
 )
 
 private val NeutralDark = SurfaceLadder(
-    bg = Color(0xFF131419), lowest = Color(0xFF0E0F13), low = Color(0xFF1A1B21), container = Color(0xFF202229),
-    high = Color(0xFF292B33), highest = Color(0xFF333640),
-    outline = Color(0xFF626571), outlineVariant = Color(0xFF363944),
-    onSurface = Color(0xFFF1F1F4), onSurfaceVariant = Color(0xFFADAFBA), surfaceVariant = Color(0xFF292B33)
+    bg = Color.Black, lowest = Color.Black, low = Color(0xFF101010), container = Color(0xFF161616),
+    high = Color(0xFF2C2C2C), highest = Color(0xFF383838),
+    outline = Color(0xFF6F6D6A), outlineVariant = Color(0xFF343434),
+    onSurface = Color.White, onSurfaceVariant = SubtextGray, surfaceVariant = Color(0xFF2C2C2C)
 )
 private val NeutralAmoled = SurfaceLadder(
-    bg = Color.Black, lowest = Color.Black, low = Color(0xFF0D0D10), container = Color(0xFF151518),
-    high = Color(0xFF202024), highest = Color(0xFF2A2A30),
-    outline = Color(0xFF5A5A62), outlineVariant = Color(0xFF2A2A30),
-    onSurface = Color.White, onSurfaceVariant = Color(0xFFA5A5AA), surfaceVariant = Color(0xFF202024)
+    bg = Color.Black, lowest = Color.Black, low = Color(0xFF101010), container = Color(0xFF161616),
+    high = Color(0xFF2C2C2C), highest = Color(0xFF383838),
+    outline = Color(0xFF6F6D6A), outlineVariant = Color(0xFF343434),
+    onSurface = Color.White, onSurfaceVariant = SubtextGray, surfaceVariant = Color(0xFF2C2C2C)
 )
 
 /** Dark-only OTT scheme: neutral graphite surfaces (pure black for AMOLED) with one vivid [accent]. */
@@ -239,8 +187,9 @@ private fun brandColorScheme(mode: ThemeMode): ColorScheme = ottColorScheme(Movi
 fun seedColorScheme(seed: Color, mode: ThemeMode): ColorScheme {
     if (seed.copy(alpha = 1f) == DefaultSeedColor) return brandColorScheme(mode)
     val hsl = seed.toHsl()
-    val h = hsl.h
-    val hue = if (hsl.s < 0.08f) 220f else h
+    // Mono: a true white accent (white pills, black text) instead of a tinted one.
+    if (hsl.s < 0.08f) return ottColorScheme(seed, mode)
+    val hue = hsl.h
     // Restrained saturation keeps every theme "rich but not neon": deep primaries in light, softened in dark,
     // with muted tonal containers (mint for green, and the matching soft tint for every other hue).
     val s = hsl.s.coerceIn(0.52f, 0.92f)
@@ -251,7 +200,7 @@ fun seedColorScheme(seed: Color, mode: ThemeMode): ColorScheme {
     fun sec(l: Float) = hsl(hue, s * 0.46f, l)
     fun ter(l: Float) = hsl(tertiaryHue, s * 0.85f, l)
 
-    val ladder = surfaceLadder(hue, if (dark) 0.14f else 0.16f, mode)
+    val ladder = surfaceLadder(mode)
     val base = if (dark) darkColorScheme() else lightColorScheme()
     val withRoles = if (dark) {
         base.copy(
@@ -284,9 +233,6 @@ fun seedColorScheme(seed: Color, mode: ThemeMode): ColorScheme {
 fun wallpaperColorScheme(context: Context, mode: ThemeMode): ColorScheme? {
     if (!DynamicColorAvailable) return null
     val scheme = if (mode == ThemeMode.LIGHT) dynamicLightColorScheme(context) else dynamicDarkColorScheme(context)
-    val surf = scheme.surfaceContainer.toHsl()
-    val hue = if (surf.s < 0.04f) scheme.primary.toHsl().h else surf.h
-    val sat = surf.s.coerceIn(0.10f, 0.22f)
     return scheme
-        .withLadder(surfaceLadder(hue, sat, mode))
+        .withLadder(surfaceLadder(mode))
 }

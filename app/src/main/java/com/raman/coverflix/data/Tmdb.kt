@@ -222,13 +222,22 @@ object Tmdb {
     fun cachedLogo(t: Title): String? = logoCache[t.key]?.ifEmpty { null }
     fun logoKnown(t: Title): Boolean = logoCache.containsKey(t.key)
 
-    /** Transparent title logo (title art) for a movie / series / anime, or null. Needs a TMDB key. */
+    /**
+     * Transparent title logo (title art) for a movie / series / anime, or null. Sources in order, like Nuvio: TMDB
+     * (device language, then English, then no language; skipped without a key), then Cinemeta's logo, then Metahub's.
+     */
     suspend fun logo(key: String, t: Title): String? {
         if (logoCache.containsKey(t.key)) return logoCache[t.key]?.ifEmpty { null }
-        val found = try { fetchLogo(key, t) ?: "" } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { return null }
-        logoCache[t.key] = found
-        return found.ifEmpty { null }
+        var failed = false
+        val tmdb = if (key.isBlank()) null else try { fetchLogo(key, t) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { failed = true; null }
+        val found = tmdb ?: softCall { ArtFallback.logo(t) }
+        // Everything unreachable: don't cache the miss, so a later visit tries again.
+        if (found == null && failed) return null
+        logoCache[t.key] = found.orEmpty()
+        return found
     }
+
+    private fun imageLanguages() = listOf(Locale.getDefault().language, "en", "null").filter { it.isNotBlank() }.distinct().joinToString(",")
 
     private suspend fun fetchLogo(key: String, t: Title): String? {
         var type: String? = null
@@ -250,11 +259,15 @@ object Tmdb {
         }
         val ty = type ?: return null
         val tid = id ?: return null
-        val imgs = JSONObject(Http.get("$BASE/$ty/$tid/images?api_key=$key&include_image_language=en,null"))
+        val imgs = JSONObject(Http.get("$BASE/$ty/$tid/images?api_key=$key&include_image_language=${imageLanguages()}"))
         val logos = imgs.optJSONArray("logos") ?: return null
         val list = (0 until logos.length()).map { logos.getJSONObject(it) }
             .filter { !it.optString("file_path").endsWith(".svg") }
-        val best = list.firstOrNull { it.optString("iso_639_1") == "en" } ?: list.firstOrNull() ?: return null
+        val lang = Locale.getDefault().language
+        val best = list.firstOrNull { it.optString("iso_639_1") == lang }
+            ?: list.firstOrNull { it.optString("iso_639_1") == "en" }
+            ?: list.firstOrNull { it.isNull("iso_639_1") || it.optString("iso_639_1").isBlank() }
+            ?: list.firstOrNull() ?: return null
         return img(best.str("file_path"), "w500")
     }
 }

@@ -45,6 +45,12 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlin.math.PI
@@ -55,25 +61,19 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
-private val BootRed = Color(0xFFF4161A)
-
 private fun ease(x: Float): Float { val k = 1f - x; return 1f - k * k * k }
-private fun inOut(x: Float): Float = if (x < 0.5f) 4f * x * x * x else { val k = -2f * x + 2f; 1f - k * k * k / 2f }
 private fun seg(t: Float, a: Float, b: Float): Float = ((t - a) / (b - a)).coerceIn(0f, 1f)
 
 /**
- * Boot animation: the mark is cut into existence. A comet-tailed blade is thrown
- * across the screen along a -35° axis; the Reikai ink circle is revealed in its wake burning white-hot, then cools to its
- * own red while a glint flashes along the cut and a few ink drops fly off. The wordmark wipes in last, then the whole
- * splash zooms slightly and fades into the app (which is already composed underneath).
- *
- * Everything is drawn, not played back: one [Animatable] drives one Canvas, so there is no video or sprite sheet in the
- * APK. It respects "Remove animations" (animator scale 0) by skipping straight to the app, and ignores Back while it plays.
+ * Boot animation, in the same language as the level ring: an accent arc draws itself around the mark as it settles in,
+ * a single hairline ripple leaves when the ring closes, and the wordmark rises letter by letter. Flat, no glow.
+ * Skipped when animations are turned off; Back is ignored while it plays.
  */
 @Composable
 fun ReikaiBootSplash(onFinished: () -> Unit) {
     val ctx = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val cs = MaterialTheme.colorScheme
     val logo: ImageBitmap = ImageBitmap.imageResource(com.raman.coverflix.R.drawable.reikai_logo)
     val t = remember { Animatable(0f) }
     val exit = remember { Animatable(0f) }
@@ -86,155 +86,71 @@ fun ReikaiBootSplash(onFinished: () -> Unit) {
     BackHandler(enabled = true) { }
     LaunchedEffect(Unit) {
         if (reduced) { onFinished(); return@LaunchedEffect }
-        t.animateTo(1f, tween(1900, easing = LinearEasing))
-        delay(120)
-        exit.animateTo(1f, tween(420, easing = FlixMotion.Standard))
+        t.animateTo(1f, tween(1700, easing = LinearEasing))
+        delay(150)
+        exit.animateTo(1f, tween(380, easing = FlixMotion.Standard))
         onFinished()
     }
-    // One crisp tick as the blade crosses the centre.
     LaunchedEffect(Unit) {
-        snapshotFlow { t.value }.first { it >= 0.27f }
+        snapshotFlow { t.value }.first { it >= 0.55f }
         haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
     }
 
-    BoxWithConstraints(
-        Modifier.fillMaxSize().background(Color.Black)
-            .scrimClickable { } // swallow touches so the app underneath can't be tapped
+    Box(
+        Modifier.fillMaxSize().background(cs.background)
+            .scrimClickable { }
             .graphicsLayer {
                 val e = exit.value
-                val s = 1f + 0.08f * e
-                scaleX = s; scaleY = s
+                scaleX = 1f + 0.12f * e; scaleY = 1f + 0.12f * e
                 alpha = 1f - e
-            }
+            },
+        Alignment.Center
     ) {
-        val logoDp = min(maxWidth.value * 0.52f, 240f).dp
-        val logoPx = with(LocalDensity.current) { logoDp.toPx() }
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Canvas(Modifier.size(188.dp)) {
+                val v = t.value
+                val draw = FastOutSlowInEasing.transform(seg(v, 0.04f, 0.55f))
+                val width = 4.dp.toPx()
+                val inset = width / 2 + 8.dp.toPx()
+                val box = Size(size.width - inset * 2, size.height - inset * 2)
+                val at = Offset(inset, inset)
+                drawArc(cs.surfaceContainerHighest.copy(alpha = seg(v, 0f, 0.15f)), 0f, 360f, false, at, box, style = Stroke(width))
+                if (draw > 0f) drawArc(cs.primary, -90f, 360f * draw, false, at, box, style = Stroke(width, cap = StrokeCap.Round))
 
-        Canvas(Modifier.fillMaxSize()) {
-            val v = t.value
-            val c = Offset(size.width / 2f, size.height / 2f - 28.dp.toPx())
-            val ang = -35f
-            val rad = (ang * PI / 180.0).toFloat()
-            val diag = hypot(size.width, size.height)
+                val ripple = seg(v, 0.55f, 0.9f)
+                if (ripple > 0f && ripple < 1f) drawCircle(
+                    cs.primary.copy(alpha = 0.5f * (1f - ripple)), box.width / 2 + 44.dp.toPx() * ease(ripple), style = Stroke(1.5.dp.toPx())
+                )
 
-            fun DrawScope.logoAt(scale: Float, alpha: Float, tint: Color?) {
-                val s = (logoPx * scale).roundToInt()
+                val pop = seg(v, 0.10f, 0.60f)
+                // Slight overshoot, then settle.
+                val scale = 0.7f + 0.3f * ease(pop) + 0.06f * sin(pop * PI.toFloat())
+                val s = (size.width * 0.64f * scale).roundToInt()
                 drawImage(
                     logo,
-                    dstOffset = IntOffset((c.x - s / 2f).roundToInt(), (c.y - s / 2f).roundToInt()),
+                    dstOffset = IntOffset((center.x - s / 2f).roundToInt(), (center.y - s / 2f).roundToInt()),
                     dstSize = IntSize(s, s),
-                    alpha = alpha.coerceIn(0f, 1f),
-                    colorFilter = tint?.let { ColorFilter.tint(it, BlendMode.SrcIn) },
+                    alpha = seg(v, 0.10f, 0.35f),
                     filterQuality = FilterQuality.High
                 )
             }
-
-            val glowIn = ease(seg(v, 0f, 0.55f))
-            val heat = 1f - ease(seg(v, 0.42f, 0.95f)) // 1 = white-hot right after the cut, 0 = settled red
-
-            // ── ambient red glow, brightest while the mark is hot ────────────
-            val glowR = logoPx * 1.2f
-            drawCircle(
-                Brush.radialGradient(listOf(BootRed.copy(alpha = (0.14f + 0.24f * heat) * glowIn), Color.Transparent), c, glowR),
-                glowR, c
-            )
-
-            // blade head: travels the whole screen along the axis, slow at the ends, fast through the middle
-            val head = -diag / 2f + diag * inOut(seg(v, 0.03f, 0.52f))
-
-            // ── the mark, revealed in the blade's wake ──────────────────────
-            if (head > -logoPx) {
-                val settle = 0.95f + 0.05f * ease(seg(v, 0.10f, 0.85f))
-                withTransform({
-                    rotate(ang, c)
-                    clipRect(c.x - diag, c.y - diag, c.x + head, c.y + diag)
-                    rotate(-ang, c)
-                }) {
-                    if (heat > 0.02f) {
-                        logoAt(settle * 1.14f, 0.10f * heat, BootRed)
-                        logoAt(settle * 1.07f, 0.20f * heat, BootRed)
-                    }
-                    logoAt(settle, 1f, null)
-                    if (heat > 0.02f) logoAt(settle, 0.85f * heat, Color.White)
-                }
-            }
-
-            // ── the blade: a comet with a white-hot tip and a red afterglow ─
-            val bladeA = seg(v, 0.03f, 0.08f) * (1f - seg(v, 0.50f, 0.60f))
-            if (bladeA > 0.01f) {
-                val len = logoPx * 1.35f
-                val w = logoPx * 0.026f
-                withTransform({ rotate(ang, c) }) {
-                    fun blade(width: Float): Path = Path().apply {
-                        moveTo(c.x + head, c.y)
-                        lineTo(c.x + head - len * 0.14f, c.y - width)
-                        lineTo(c.x + head - len, c.y - width * 0.12f)
-                        lineTo(c.x + head - len, c.y + width * 0.12f)
-                        lineTo(c.x + head - len * 0.14f, c.y + width)
-                        close()
-                    }
-                    // red afterglow, then the white core on top
-                    drawPath(
-                        blade(w * 3.4f),
-                        Brush.horizontalGradient(listOf(Color.Transparent, BootRed.copy(alpha = 0.40f * bladeA)), c.x + head - len, c.x + head)
-                    )
-                    drawPath(
-                        blade(w),
-                        Brush.horizontalGradient(listOf(Color.Transparent, Color.White.copy(alpha = bladeA)), c.x + head - len, c.x + head)
+            Row(Modifier.padding(top = 24.dp)) {
+                "REIKAI".forEachIndexed { i, letter ->
+                    Text(
+                        letter.toString(),
+                        Modifier.padding(horizontal = 4.dp).graphicsLayer {
+                            val p = ease(seg(t.value, 0.45f + i * 0.045f, 0.68f + i * 0.045f))
+                            alpha = p; translationY = (1f - p) * 14.dp.toPx()
+                        },
+                        color = cs.onBackground,
+                        style = TextStyle(fontSize = 24.sp, fontWeight = FontWeight.Black)
                     )
                 }
             }
-
-            // ── impact: a glint along the cut, not a full-screen flash ──────
-            val f = 1f - abs(seg(v, 0.20f, 0.36f) * 2f - 1f)
-            if (f > 0.01f) {
-                val gh = logoPx * 0.12f
-                withTransform({ rotate(ang, c) }) {
-                    drawRect(
-                        Brush.verticalGradient(
-                            listOf(Color.Transparent, Color(0xFFFFE6E6).copy(alpha = 0.30f * f * f), Color.Transparent),
-                            startY = c.y - gh, endY = c.y + gh
-                        ),
-                        topLeft = Offset(c.x - diag, c.y - gh), size = Size(2f * diag, 2f * gh)
-                    )
-                }
-            }
-
-            // ── ink drops thrown off the cut ────────────────────────────────
-            val burst = seg(v, 0.27f, 0.85f)
-            if (burst > 0f && burst < 1f) {
-                val a = 1f - burst
-                for (i in 0 until 12) {
-                    val dir = rad + (i * 30f + (i * 37 % 17)) * (PI.toFloat() / 180f)
-                    val far = logoPx * (0.50f + 0.55f * ease(burst)) * (0.65f + 0.35f * ((i * 7) % 5) / 4f)
-                    val r = (1.4f + (i % 4) * 0.9f).dp.toPx() * (1f - 0.5f * burst)
-                    drawCircle(
-                        if (i % 3 == 0) Color.White.copy(alpha = 0.8f * a) else BootRed.copy(alpha = 0.9f * a),
-                        r, Offset(c.x + cos(dir) * far, c.y + sin(dir) * far)
-                    )
-                }
-            }
-        }
-
-        // ── wordmark: wipes in left→right after the cut, tagline fades in last ──
-        val wipe = ease(seg(t.value, 0.55f, 0.95f))
-        val wordA = seg(t.value, 0.55f, 0.75f)
-        Column(
-            Modifier.align(Alignment.Center).offset(y = logoDp / 2 + 22.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(
-                "REIKAI",
-                Modifier.padding(start = 9.dp)
-                    .graphicsLayer { alpha = wordA; translationY = (1f - wipe) * 8.dp.toPx() }
-                    .drawWithContent { clipRect(right = size.width * wipe) { this@drawWithContent.drawContent() } },
-                color = Color.White,
-                style = TextStyle(fontSize = 22.sp, fontWeight = FontWeight.Black, letterSpacing = 9.sp)
-            )
             Text(
                 "MOVIES · ANIME · MANGA",
-                Modifier.padding(top = 10.dp, start = 3.dp).graphicsLayer { alpha = seg(t.value, 0.78f, 1f) },
-                color = Color.White.copy(alpha = 0.45f),
+                Modifier.padding(top = 10.dp).graphicsLayer { alpha = seg(t.value, 0.78f, 1f) },
+                color = cs.onSurfaceVariant,
                 style = TextStyle(fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 3.sp)
             )
         }

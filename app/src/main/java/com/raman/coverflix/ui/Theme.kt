@@ -128,8 +128,8 @@ private fun Typography.scaledBy(f: Float): Typography {
     )
 }
 
-/** Dark only: regular dark, or pure black when the user turns AMOLED on. */
-fun flixThemeMode(): ThemeMode = if (FlixUiPrefs.themeChoice == ThemeChoice.AMOLED) ThemeMode.AMOLED else ThemeMode.DARK
+/** Reikai is always pure-black dark; there is no theme setting. */
+fun flixThemeMode(): ThemeMode = ThemeMode.AMOLED
 
 /** Brand mode = the default Reikai theme (no custom accent / Material You): each tab gets its own icon colour. */
 val brandThemeActive: Boolean get() = FlixUiPrefs.seed.copy(alpha = 1f) == DefaultSeedColor && !FlixUiPrefs.dynamicColor

@@ -6,25 +6,16 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import dev.chrisbanes.haze.HazeState
-
-/** Kept for API compatibility; the app no longer blurs content, bars use a soft shadow fade instead. */
-val LocalHaze = staticCompositionLocalOf<HazeState?> { null }
-
-/** No-op: nothing blurs any more (cheaper to render and cleaner to look at). */
-@Suppress("UNUSED_PARAMETER")
-fun Modifier.blurSource(state: HazeState?): Modifier = this
 
 /**
  * Minimal edge shadow: a gentle, eased fade of the page colour at the screen edge so content melts away under the
- * status bar / nav bar instead of being cut off. [alpha] lets a screen reveal it only once something scrolls underneath.
+ * status bar instead of being cut off. [alpha] lets a screen reveal it only once something scrolls underneath.
  */
 @Composable
 fun ProgressiveBlurEdge(

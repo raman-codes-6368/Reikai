@@ -74,14 +74,13 @@ fun SeriesEpisodeRow(e: Episode, fallbackArt: String?, onClick: () -> Unit) {
     val shape = RoundedCornerShape(20.dp)
     val upcoming = e.airDate?.let { d -> runCatching { LocalDate.parse(d).isAfter(LocalDate.now()) }.getOrDefault(false) } == true
     Column(
-        Modifier.fillMaxWidth().clip(shape).background(cs.surfaceContainerHigh.copy(alpha = 0.48f))
-            .border(0.75.dp, CardBorderColor.copy(alpha = 0.08f), shape)
+        Modifier.fillMaxWidth().clip(shape).background(cs.surfaceContainer)
             .bounceClick(Haptic.CLICK, onClick).padding(12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             val art = e.still ?: fallbackArt
             Box(
-                Modifier.width(128.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(cs.onSurface.copy(alpha = 0.08f)),
+                Modifier.width(128.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(cs.surfaceContainerHighest),
                 Alignment.Center
             ) {
                 if (art != null) AsyncImage(art, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
@@ -103,7 +102,7 @@ fun SeriesEpisodeRow(e: Episode, fallbackArt: String?, onClick: () -> Unit) {
                 ).joinToString(" • ")
                 Text(sub, color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Box(Modifier.size(38.dp).clip(RoundedCornerShape(50)).background(cs.onSurface.copy(alpha = 0.1f)), Alignment.Center) {
+            Box(Modifier.size(38.dp).clip(RoundedCornerShape(50)).background(cs.surfaceContainerHighest), Alignment.Center) {
                 Icon(if (upcoming) Ti.Clock else Ti.Play, null, Modifier.size(20.dp), tint = cs.onSurface)
             }
         }

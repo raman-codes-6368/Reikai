@@ -1,6 +1,15 @@
 package com.raman.coverflix.ui
 
 import androidx.compose.foundation.background
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.material3.Icon
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import java.time.LocalTime
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -85,18 +94,18 @@ fun ScheduleScreen(data: AppData, onBack: () -> Unit, onOpen: (Title) -> Unit) {
                 Text("Times shown in your timezone", color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
         }
-        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             items(days.size) { i ->
                 val d = days[i]
-                val label = when (i) { 0 -> "Today"; 1 -> "Tomorrow"; else -> d.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()) }
                 val on = selected == i
+                val bg by animateColorAsState(if (on) cs.primary else cs.surfaceContainer, tween(180), label = "day")
                 Column(
-                    Modifier.clip(RoundedCornerShape(18.dp)).background(if (on) cs.primary else cs.surfaceContainer)
-                        .bounceClick { selected = i }.padding(horizontal = 16.dp, vertical = 10.dp),
+                    Modifier.width(104.dp).clip(RoundedCornerShape(24.dp)).background(bg)
+                        .bounceClick { selected = i }.padding(vertical = 12.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text(label, color = if (on) cs.onPrimary else cs.onSurfaceVariant, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
-                    Text("${d.dayOfMonth}", color = if (on) cs.onPrimary else cs.onSurface, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                    Text(d.dayOfWeek.getDisplayName(TextStyle.SHORT, Locale.getDefault()), color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(d.format(DateTimeFormatter.ofPattern("MMM d")), color = if (on) Color.White.copy(alpha = 0.8f) else cs.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
@@ -108,15 +117,40 @@ fun ScheduleScreen(data: AppData, onBack: () -> Unit, onOpen: (Title) -> Unit) {
                     FlixChip("Try again", true, { attempt++ }, Modifier.padding(top = 12.dp))
                 }
                 shown.isEmpty() -> Text("Nothing airs on this day", Modifier.align(Alignment.Center), color = cs.onSurfaceVariant)
-                else -> LazyColumn(
-                    state = listState, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 32.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.navigationBarsPadding()
-                ) {
-                    items(shown.distinctBy { "${it.title.id}-${it.episode}" }, key = { "${it.title.id}-${it.episode}" }) { a -> AiringRow(a, zone) { onOpen(a.title) } }
+                else -> {
+                    val groups = shown.distinctBy { "${it.title.id}-${it.episode}" }
+                        .groupBy { Instant.ofEpochSecond(it.airingAt).atZone(zone).hour }
+                    FlixLazyColumn(
+                        state = listState, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 32.dp),
+                        modifier = Modifier.fillMaxSize().navigationBarsPadding()
+                    ) {
+                        groups.forEach { (hour, list) ->
+                            item(key = "h$hour") {
+                                Row(Modifier.timelineRail(cs.primary).padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Ti.ChevronRight, null, Modifier.padding(start = 24.dp).size(20.dp), tint = Color.White)
+                                    Text(
+                                        LocalTime.of(hour, 0).format(DateTimeFormatter.ofPattern("h:mm a")),
+                                        Modifier.padding(start = 10.dp), color = Color.White,
+                                        style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                            }
+                            items(list, key = { "${it.title.id}-${it.episode}" }) { a ->
+                                Box(Modifier.timelineRail(null).padding(start = 28.dp, bottom = 10.dp)) { AiringRow(a, zone) { onOpen(a.title) } }
+                            }
+                        }
+                    }
                 }
             }
         }
     }
+}
+
+/** Vertical line down the left edge, with a dot on the hour headers. */
+private fun Modifier.timelineRail(dot: Color?): Modifier = fillMaxWidth().drawBehind {
+    val x = 8.dp.toPx()
+    drawLine(Color(0xFF343436), Offset(x, 0f), Offset(x, size.height), 2.dp.toPx())
+    if (dot != null) drawCircle(dot, 7.dp.toPx(), Offset(x, size.height / 2))
 }
 
 @Composable
@@ -125,28 +159,43 @@ private fun AiringRow(a: AniList.Airing, zone: ZoneId, onClick: () -> Unit) {
     val at = Instant.ofEpochSecond(a.airingAt).atZone(zone)
     val nowSec = System.currentTimeMillis() / 1000
     val aired = a.airingAt <= nowSec
-    val inText = if (aired) "Aired" else {
-        val mins = ((a.airingAt - nowSec) / 60).toInt()
-        if (mins >= 60) "in ${mins / 60}h ${mins % 60}m" else "in ${mins.coerceAtLeast(1)}m"
-    }
+    val format = a.title.extra.substringBefore(" • ").takeIf { it.isNotBlank() && !it.endsWith("eps") && !it.startsWith("Ep ") }
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(cs.surfaceContainer).bounceClick(onClick).padding(10.dp),
-        verticalAlignment = Alignment.CenterVertically
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(cs.surfaceContainer).bounceClick(onClick).padding(10.dp).height(IntrinsicSize.Min)
     ) {
         AsyncImage(
             model = a.title.poster, contentDescription = a.title.name, contentScale = ContentScale.Crop,
-            modifier = Modifier.width(62.dp).height(88.dp).clip(RoundedCornerShape(14.dp)).background(cs.surfaceContainerHigh)
+            modifier = Modifier.width(84.dp).height(116.dp).clip(RoundedCornerShape(18.dp)).background(cs.surfaceContainerHigh)
         )
-        Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
-            Text(a.title.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            Text(
-                "Episode ${a.episode}" + (if (a.title.episodes > 0) " of ${a.title.episodes}" else ""),
-                Modifier.padding(top = 4.dp), color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodySmall
-            )
-        }
-        Column(horizontalAlignment = Alignment.End) {
-            Text(at.format(DateTimeFormatter.ofPattern("h:mm a")), fontWeight = FontWeight.ExtraBold, style = MaterialTheme.typography.titleSmall)
-            Text(inText, color = if (aired) cs.onSurfaceVariant else cs.primary, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+        Column(Modifier.weight(1f).padding(start = 12.dp, top = 4.dp)) {
+            Row {
+                Text(a.title.name, Modifier.weight(1f).padding(end = 8.dp), color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(at.format(DateTimeFormatter.ofPattern("h:mm")), color = Color.White, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            }
+            Text("Episode ${a.episode}", color = cs.mutedText, style = MaterialTheme.typography.bodyMedium)
+            Spacer(Modifier.weight(1f))
+            Row(Modifier.fillMaxWidth().padding(bottom = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (format != null) Badge(format, true)
+                if (a.title.year.isNotBlank()) Badge(a.title.year, false)
+                Spacer(Modifier.weight(1f))
+                Text(if (aired) "AIRED" else countdown(a.airingAt - nowSec), color = if (aired) cs.mutedText else Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+            }
         }
     }
+}
+
+private fun countdown(seconds: Long): String {
+    val m = (seconds / 60).toInt().coerceAtLeast(1)
+    return if (m >= 1440) "IN ${m / 1440}D" else if (m >= 60) "IN ${m / 60}H ${m % 60}M" else "IN ${m}M"
+}
+
+@Composable
+private fun Badge(text: String, solid: Boolean) {
+    Text(
+        text, Modifier.padding(end = 6.dp).clip(RoundedCornerShape(50))
+            .background(if (solid) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHighest)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        color = Color.White, maxLines = 1,
+        style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold
+    )
 }

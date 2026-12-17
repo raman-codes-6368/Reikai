@@ -32,9 +32,9 @@ private fun SliderRow(title: String, value: Int, range: IntRange, suffix: String
     Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
         Row {
             Text(title, Modifier.weight(1f), fontWeight = FontWeight.Bold)
-            Text("$value$suffix", color = MaterialTheme.colorScheme.primary)
+            Text("$value$suffix", color = MaterialTheme.colorScheme.onSurface)
         }
-        Slider(value.toFloat(), { onChange(it.toInt()) }, valueRange = range.first.toFloat()..range.last.toFloat())
+        FlixSlider(value.toFloat(), { onChange(it.toInt()) }, valueRange = range.first.toFloat()..range.last.toFloat())
     }
 }
 
@@ -224,7 +224,6 @@ fun MangaSettingsPage(data: AppData, onBack: () -> Unit) {
         }
         item {
             Section("Backup") {
-                Text("Restore accepts a Reikai manga backup or a Mihon .tachibk file.", color = MaterialTheme.colorScheme.mutedText, style = MaterialTheme.typography.bodySmall)
                 Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FlixChip("Create backup", true, { export.launch("reikai-manga-backup.json") })
                     FlixChip("Restore", false, { restore.launch(arrayOf("*/*")) })

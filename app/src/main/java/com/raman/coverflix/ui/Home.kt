@@ -2,8 +2,6 @@
 
 package com.raman.coverflix.ui
 
-import dev.chrisbanes.haze.hazeEffect
-import dev.chrisbanes.haze.hazeSource
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -135,13 +133,9 @@ fun HeroFeed(
 
     Box(Modifier.fillMaxSize()) {
         val spinnerShown = refreshing || pullVisible
-        val glassHaze = dev.chrisbanes.haze.rememberHazeState()
-        val canBlur = android.os.Build.VERSION.SDK_INT >= 31 && !FlixLayout.isTv
-        LazyColumn(
-            Modifier.fillMaxSize().nestedScroll(stretch.nestedScrollConnection)
-                // Recorded for blurring only while the spinner is on screen, so normal scrolling costs nothing extra.
-                .then(if (canBlur && spinnerShown) Modifier.hazeSource(glassHaze) else Modifier),
-            state = listState, contentPadding = PaddingValues(bottom = (if (FlixLayout.isTv) 56.dp else 150.dp) + LocalMiniInset.current)
+        FlixLazyColumn(
+            Modifier.fillMaxSize().nestedScroll(stretch.nestedScrollConnection),
+            state = listState, contentPadding = PaddingValues(bottom = (if (FlixLayout.isTv) 56.dp else 96.dp) + LocalMiniInset.current)
         ) {
             item(key = "hero") { hero(heroHeight, stretch, scrollOffset) }
             content()
@@ -156,28 +150,19 @@ fun HeroFeed(
         // Appears as you overpull (grows with the stretch) and spins while the feed refreshes.
         if (spinnerShown) {
             androidx.compose.foundation.layout.Box(
-                Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 72.dp).size(48.dp)
+                Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 72.dp).size(38.dp)
                     .graphicsLayer {
                         val s = if (refreshing) 1f else (0.5f + 0.5f * (stretch.stretchPx / refreshPx)).coerceIn(0f, 1f)
                         scaleX = s; scaleY = s
                         alpha = if (refreshing) 1f else (stretch.stretchPx / refreshPx).coerceIn(0f, 1f)
                     }
                     .clip(androidx.compose.foundation.shape.CircleShape)
-                    .then(
-                        if (canBlur) Modifier.hazeEffect(
-                            glassHaze,
-                            dev.chrisbanes.haze.HazeStyle(
-                                backgroundColor = cs.background,
-                                tints = listOf(dev.chrisbanes.haze.HazeTint(cs.surfaceContainerHigh.copy(alpha = 0.42f))),
-                                blurRadius = 24.dp, noiseFactor = 0.02f
-                            )
-                        ) else Modifier.background(cs.surfaceContainerHigh.copy(alpha = 0.72f))
-                    )
-                    .border(0.75.dp, Color.White.copy(alpha = 0.16f), androidx.compose.foundation.shape.CircleShape),
+                    .background(cs.surfaceContainerHigh.copy(alpha = 0.45f))
+                    .border(0.75.dp, Color.White.copy(alpha = 0.10f), androidx.compose.foundation.shape.CircleShape),
                 Alignment.Center
             ) {
                 FlixSpinner(
-                    Modifier.size(24.dp), color = cs.primary, strokeWidth = 2.5.dp,
+                    Modifier.size(19.dp), color = cs.primary, strokeWidth = 2.dp,
                     progress = if (refreshing) null else (stretch.stretchPx / refreshPx).coerceIn(0f, 1f)
                 )
             }
@@ -205,7 +190,6 @@ fun HomeScreen(
         listState, "Movies", "Movies, series & more", Ti.Play,
         refreshing = data.refreshing, onRefresh = { data.refreshHome() },
         topActions = { solid ->
-            GlassIconButton(Ti.Download, "Downloads", onDownloads, solid = solid)
             GlassIconButton(Ti.Search, "Search movies", { searching = true }, solid = solid)
         },
         hero = { h, stretch, off -> HeroPager(hero, h, stretch, off, pager, data, onOpen) }
@@ -345,6 +329,9 @@ internal fun brushBlade(
  * another) and the title cross-fades with a small vertical slide when it changes. The fade behind it comes from
  * [ProgressiveBlurEdge].
  */
+/** Slot filled by the app with the active profile's avatar button; every feed tab's top bar shows it at the far right. */
+val LocalProfileButton = androidx.compose.runtime.staticCompositionLocalOf<(@Composable () -> Unit)?> { null }
+
 @Composable
 fun FlixTopBar(
     title: String, progress: Float,
@@ -397,7 +384,7 @@ fun FlixTopBar(
                     scaleX = s; scaleY = s; alpha = actionsPop.value.coerceIn(0f, 1f)
                 },
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically
-            ) { actions() }
+            ) { actions(); if (leading == null) LocalProfileButton.current?.invoke() }
         }
     }
 }
@@ -427,7 +414,9 @@ private fun heroActions(t: Title, data: AppData): List<DetailAction> {
 @Composable
 fun HeroPager(
     items: List<Title>, height: Dp, stretch: HeroStretchState, scrollOffset: () -> Int, pager: PagerState,
-    data: AppData, onOpen: (Title) -> Unit, preferPoster: Boolean = false
+    data: AppData, onOpen: (Title) -> Unit, preferPoster: Boolean = false,
+    /** Manga heroes: no list / tracker buttons, no TMDB logos, their own button label. */
+    manga: Boolean = false, primaryLabel: String = "View details"
 ) {
     val cs = MaterialTheme.colorScheme
     val active = LocalRouteActive.current
@@ -550,7 +539,7 @@ fun HeroPager(
                 Column(Modifier.align(Alignment.BottomStart).padding(start = FlixDims.screenPad, end = FlixDims.screenPad, bottom = 42.dp)) {
                     var logo by remember(t.key) { mutableStateOf(com.raman.coverflix.data.Tmdb.cachedLogo(t)) }
                     LaunchedEffect(t.key, data.tmdbKey) {
-                        if (logo == null && data.tmdbKey.isNotBlank() && !com.raman.coverflix.data.Tmdb.logoKnown(t)) {
+                        if (!manga && logo == null && !com.raman.coverflix.data.Tmdb.logoKnown(t)) {
                             logo = com.raman.coverflix.data.Tmdb.logo(data.tmdbKey, t)
                         }
                     }
@@ -582,7 +571,7 @@ fun HeroPager(
                                 color = cs.onPrimary, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Black
                             )
                         }
-                        val tr = if (t.kind == Kind.ANIME) data.trackFor(t) else null
+                        val tr = if (!manga && t.kind == Kind.ANIME) data.trackFor(t) else null
                         if (tr != null) {
                             Text(
                                 tr.status.label.uppercase(),
@@ -608,20 +597,20 @@ fun HeroPager(
                                 }
                             }
                         }
-                        val meta = listOf(kindLabel(t.kind), t.year).filter { it.isNotBlank() }.joinToString("  ·  ")
+                        val meta = listOf(titleLabel(t), t.year).filter { it.isNotBlank() }.joinToString("  ·  ")
                         Text(
-                            meta, Modifier.weight(1f, fill = false), color = Color.White.copy(alpha = 0.72f),
+                            meta, Modifier.weight(1f, fill = false), color = Color.White,
                             style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
                     }
                     if (t.overview.isNotBlank()) {
                         Text(
                             t.overview, Modifier.padding(top = 12.dp).widthIn(max = 460.dp), maxLines = 2, overflow = TextOverflow.Ellipsis,
-                            color = Color.White.copy(alpha = 0.66f), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Light
+                            color = Color.White, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Light
                         )
                     }
                     DetailActionRow(
-                        "View details", null, { onOpen(t) }, heroActions(t, data),
+                        primaryLabel, null, { onOpen(t) }, if (manga) emptyList() else heroActions(t, data),
                         Modifier.padding(top = 18.dp)
                     )
                 }

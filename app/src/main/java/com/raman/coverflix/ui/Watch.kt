@@ -425,7 +425,7 @@ private fun MiniControls(session: WatchSession, onClose: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val prog by animateFloatAsState(session.progress, tween(450), label = "miniProg")
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.16f)))
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.3f)))
         Box(
             Modifier.align(Alignment.TopEnd).padding(6.dp).size(26.dp).bounceClick(onClose)
                 .clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)),
@@ -446,12 +446,9 @@ private fun MiniControls(session: WatchSession, onClose: () -> Unit) {
                 }
             }
         }
-        Box(
-            Modifier.align(Alignment.Center).size(40.dp).bounceClick(toggle).clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)),
-            Alignment.Center
-        ) {
-            if (session.buffering && !session.ready) FlixSpinner(Modifier.size(20.dp), Color.White, strokeWidth = 2.dp)
-            else Icon(if (session.playing) Ti.Pause else Ti.Play, if (session.playing) "Pause" else "Play", Modifier.size(20.dp), tint = Color.White)
+        Box(Modifier.align(Alignment.Center).size(44.dp).bounceClick(toggle).clip(CircleShape), Alignment.Center) {
+            if (session.buffering && !session.ready) FlixSpinner(Modifier.size(24.dp), Color.White, strokeWidth = 2.5.dp)
+            else Icon(if (session.playing) Ti.Pause else Ti.Play, if (session.playing) "Pause" else "Play", Modifier.size(34.dp), tint = Color.White)
         }
         Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(2.5.dp).background(Color.White.copy(alpha = 0.2f)))
         Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(prog.coerceIn(0f, 1f)).height(2.5.dp).background(cs.primary))
@@ -517,7 +514,7 @@ private fun WatchPage(
     val episodesIndex = 2 + (if (nextEp != null) 1 else 0) + (if (isShow) 1 else 0) +
         (if (overview.isNotBlank() || genres.isNotEmpty()) 1 else 0)
 
-    LazyColumn(
+    FlixLazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize().padding(top = topInset),
         contentPadding = PaddingValues(bottom = navBottom + 36.dp)
@@ -531,32 +528,34 @@ private fun WatchPage(
                 )
                 val ep = listOfNotNull(episodeCode(c), about.episodeTitle).joinToString("  •  ")
                 if (ep.isNotBlank()) Text(
-                    ep, Modifier.padding(top = 4.dp), color = cs.primary, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
+                    ep, Modifier.padding(top = 4.dp), color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                     maxLines = 2, overflow = TextOverflow.Ellipsis
                 )
                 if (t != null) {
-                    androidx.compose.foundation.layout.FlowRow(
-                        Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        rememberShownRating(t)?.let { r -> if (r.imdb) ImdbBadge(r.value, Modifier.padding(end = 4.dp)) else RatingPill(r.value) }
-                        if (t.year.isNotBlank()) InfoPill(t.year, cs.surfaceContainerHigh, cs.onSurface.copy(alpha = 0.9f))
-                        detail?.runtime?.takeIf { it.isNotBlank() }?.let { InfoPill(it, cs.surfaceContainerHigh, cs.onSurface.copy(alpha = 0.9f)) }
-                        StatusPill(detail?.status?.takeIf { it.isNotBlank() } ?: t.status)
+                    val meta = listOfNotNull(
+                        t.year.takeIf { it.isNotBlank() }, detail?.runtime?.takeIf { it.isNotBlank() },
+                        (detail?.status?.takeIf { it.isNotBlank() } ?: t.status).takeIf { it.isNotBlank() }
+                    )
+                    Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        rememberShownRating(t)?.let { r ->
+                            if (r.imdb) ImdbBadge(r.value) else RatingPill(r.value)
+                            Spacer(Modifier.width(10.dp))
+                        }
+                        Text(meta.joinToString("  •  "), color = cs.onSurfaceVariant, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 Row(
-                    Modifier.padding(top = 10.dp).horizontalScroll(rememberScrollState()),
+                    Modifier.padding(top = 12.dp).horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (live) WpTag("LIVE", null, accent = true)
-                    if (session.videoHeight > 0) WpTag(qualityLabel(session.videoHeight), null)
+                    if (session.videoHeight > 0) WpTag(qualityLabel(session.videoHeight), null, accent = true)
                     c?.source?.takeIf { it.isNotBlank() }?.let { WpTag(it, Ti.Server) }
                     c?.language?.let { StreamLang.of(it) }?.takeIf { it != StreamLang.ANY }?.let { WpTag(it.label, Ti.Headphones) }
                     if (session.failed) WpTag("Can’t play", Ti.InfoCircle, accent = true)
                 }
                 detail?.tagline?.takeIf { it.isNotBlank() }?.let {
-                    Text(it, Modifier.padding(top = 12.dp), color = cs.onSurfaceVariant, fontSize = 14.sp, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
+                    Text(it, Modifier.padding(top = 12.dp), color = cs.onSurfaceVariant, fontSize = 13.sp, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)
                 }
             }
         }
@@ -588,7 +587,7 @@ private fun WatchPage(
         if (nextEp != null) item {
             val still = nextEp.still ?: t?.backdrop ?: t?.poster
             Row(
-                Modifier.padding(start = pad, end = pad, top = 18.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp))
+                Modifier.padding(start = pad, end = pad, top = 18.dp).fillMaxWidth().clip(FlixCardShape)
                     .background(cs.surfaceContainer).clickable { play(nextEp) }.padding(10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -599,7 +598,7 @@ private fun WatchPage(
                     }
                 }
                 Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                    Text("UP NEXT", color = cs.primary, fontSize = 11.sp, fontWeight = FontWeight.Black, letterSpacing = 0.8.sp)
+                    Text("UP NEXT", color = cs.onSurface, fontSize = 11.sp, fontWeight = FontWeight.Black, letterSpacing = 0.8.sp)
                     Text(nextEp.code, Modifier.padding(top = 2.dp), color = cs.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     Text(nextEp.name, color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
@@ -611,7 +610,12 @@ private fun WatchPage(
                     Text("Autoplay next episode", color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
                     Text("Plays the next episode when this one ends", color = cs.onSurfaceVariant, fontSize = 12.sp)
                 }
-                WpToggle(PlayerPrefs.autoNext) { PlayerPrefs.updateAutoNext(it) }
+                FlixToggle(
+                    checked = PlayerPrefs.autoNext,
+                    onCheckedChange = { checked ->
+                        PlayerPrefs.updateAutoNext(v = checked)
+                    }
+                )
             }
         }
 
@@ -619,19 +623,19 @@ private fun WatchPage(
         if (overview.isNotBlank() || genres.isNotEmpty()) item {
             var expanded by remember(t?.key) { mutableStateOf(false) }
             Column(
-                Modifier.padding(start = pad, end = pad, top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp))
-                    .background(cs.surfaceContainer).clickable { expanded = !expanded }.animateContentSize().padding(16.dp)
+                Modifier.padding(start = pad, end = pad, top = 8.dp).fillMaxWidth().clip(FlixCardShape)
+                    .background(cs.surfaceContainer).clickable { expanded = !expanded }.animateContentSize().padding(18.dp)
             ) {
                 Text("About", color = cs.onSurface, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 if (overview.isNotBlank()) Text(
-                    overview, Modifier.padding(top = 6.dp), color = cs.onSurface.copy(alpha = 0.82f), fontSize = 14.sp, lineHeight = 21.sp,
+                    overview, Modifier.padding(top = 6.dp), color = cs.onSurface, fontSize = 14.sp, lineHeight = 21.sp,
                     maxLines = if (expanded) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis
                 )
                 if (genres.isNotEmpty()) Row(
                     Modifier.padding(top = 10.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) { genres.forEach { WpTag(it, null) } }
                 if (overview.length > 180) Text(
-                    if (expanded) "Show less" else "More", Modifier.padding(top = 8.dp), color = cs.primary,
+                    if (expanded) "Show less" else "More", Modifier.padding(top = 8.dp), color = cs.onSurface,
                     fontSize = 13.sp, fontWeight = FontWeight.Bold
                 )
             }
@@ -716,20 +720,18 @@ private fun WatchPage(
                 LazyRow(contentPadding = PaddingValues(horizontal = pad), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                     items(cast) { m ->
                         Column(Modifier.width(90.dp).padding(vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                            Box(Modifier.size(78.dp).clip(CircleShape).background(cs.onSurface.copy(alpha = 0.08f)), Alignment.Center) {
+                            Box(Modifier.size(78.dp).clip(CircleShape).background(cs.surfaceContainerHighest), Alignment.Center) {
                                 Text(
                                     m.name.split(" ").filter { it.isNotBlank() }.take(2).joinToString("") { it.first().uppercase() },
-                                    color = cs.onSurface.copy(alpha = 0.8f), fontSize = 22.sp, fontWeight = FontWeight.Black
+                                    color = cs.onSurface, fontSize = 22.sp, fontWeight = FontWeight.Black
                                 )
                                 if (m.photo != null) AsyncImage(m.photo, m.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                             }
-                            Text(
-                                m.name, Modifier.padding(top = 8.dp), maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center, color = cs.onSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                m.role.ifBlank { " " }, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center,
-                                color = cs.onSurfaceVariant, fontSize = 11.sp
+                            CardCaption(
+                                m.name, m.role.ifBlank { " " },
+                                MaterialTheme.typography.labelMedium.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold),
+                                MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                                Modifier.padding(top = 8.dp).fillMaxWidth(), TextAlign.Center
                             )
                         }
                     }
@@ -749,8 +751,7 @@ private fun WatchPage(
                                 Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(16.dp)).background(cs.surfaceContainerHigh),
                                 contentScale = ContentScale.Crop
                             )
-                            Text(title.name, Modifier.padding(top = 8.dp), maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis, color = cs.onSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                            Text(label, color = cs.onSurfaceVariant, fontSize = 11.sp)
+                            CardCaption(title.name, label, MaterialTheme.typography.labelLarge.copy(fontSize = 13.sp, fontWeight = FontWeight.SemiBold), MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp), Modifier.padding(top = 8.dp))
                         }
                     }
                 }
@@ -783,8 +784,7 @@ private fun WatchPage(
             if (rows.isNotEmpty()) Column(Modifier.padding(horizontal = pad)) {
                 SectionHeader("Details", Modifier.padding(top = 26.dp, bottom = 12.dp))
                 Column(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(cs.surfaceContainerHigh.copy(alpha = 0.48f))
-                        .border(0.75.dp, CardBorderColor.copy(alpha = 0.08f), RoundedCornerShape(22.dp))
+                    Modifier.fillMaxWidth().clip(FlixCardShape).background(cs.surfaceContainer)
                 ) {
                     rows.forEachIndexed { i, (label, value) ->
                         Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 13.dp), verticalAlignment = Alignment.Top) {
@@ -799,21 +799,21 @@ private fun WatchPage(
     }
 }
 
-/** Small info pill: quality, source, language, genre. */
+/** Small chip: quality, source, language, genre. [accent] = filled with the accent colour, otherwise flat grey. */
 @Composable
 private fun WpTag(text: String, icon: androidx.compose.ui.graphics.vector.ImageVector?, accent: Boolean = false) {
     val cs = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(50)
     Row(
-        Modifier.clip(shape).background(if (accent) cs.primary.copy(alpha = 0.18f) else cs.surfaceContainerHigh)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
+        Modifier.clip(shape).background(if (accent) cs.primary else cs.surfaceContainerHigh)
+            .padding(horizontal = 12.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (icon != null) {
-            Icon(icon, null, Modifier.size(13.dp), tint = if (accent) cs.primary else cs.onSurfaceVariant)
+            Icon(icon, null, Modifier.size(13.dp), tint = if (accent) cs.onPrimary else cs.onSurfaceVariant)
             Spacer(Modifier.width(5.dp))
         }
-        Text(text, color = if (accent) cs.primary else cs.onSurface.copy(alpha = 0.85f), fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Text(text, color = if (accent) cs.onPrimary else cs.onSurfaceVariant, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
@@ -823,8 +823,8 @@ private fun WpAction(icon: androidx.compose.ui.graphics.vector.ImageVector, labe
     val cs = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(50)
     Row(
-        Modifier.height(40.dp).bounceClick(onClick).clip(shape).background(cs.surfaceContainer).border(0.75.dp, CardBorderColor.copy(alpha = 0.08f), shape)
-            .padding(horizontal = 14.dp),
+        Modifier.height(42.dp).bounceClick(onClick).clip(shape).background(cs.surfaceContainerHigh)
+            .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(icon, null, Modifier.size(18.dp), tint = cs.onSurface)
@@ -833,26 +833,12 @@ private fun WpAction(icon: androidx.compose.ui.graphics.vector.ImageVector, labe
 }
 
 @Composable
-private fun WpToggle(checked: Boolean, onChange: (Boolean) -> Unit) {
-    val accent = MaterialTheme.colorScheme.primary
-    val bg by animateColorAsState(if (checked) accent else Color(0xFF3A3B46), tween(180), label = "wpToggleBg")
-    val x by animateDpAsState(if (checked) 20.dp else 2.dp, tween(180), label = "wpToggleX")
-    Box(
-        Modifier.width(44.dp).height(26.dp).clip(RoundedCornerShape(50)).background(bg).clickable { onChange(!checked) },
-        Alignment.CenterStart
-    ) {
-        Box(Modifier.offset(x = x).size(22.dp).clip(CircleShape).background(Color.White))
-    }
-}
-
-@Composable
 private fun WpEpisodeRow(e: PlayerEpisode, now: Boolean, fallbackArt: String?, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val art = e.still ?: fallbackArt
     Row(
-        Modifier.padding(horizontal = 12.dp, vertical = 2.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp))
-            .background(if (now) cs.primary.copy(alpha = 0.16f) else Color.Transparent)
-            .border(1.5.dp, if (now) cs.primary else Color.Transparent, RoundedCornerShape(14.dp))
+        Modifier.padding(horizontal = 12.dp, vertical = 2.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp))
+            .background(if (now) cs.primary.copy(alpha = 0.14f) else Color.Transparent)
             .clickable(onClick = onClick).padding(8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {

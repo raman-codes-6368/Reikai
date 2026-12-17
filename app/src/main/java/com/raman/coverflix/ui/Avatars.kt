@@ -1,6 +1,12 @@
 package com.raman.coverflix.ui
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -106,14 +112,60 @@ val BannerStyles = listOf(
 )
 
 /** The colours behind a profile when it has no banner art: the picked preset, or the avatar's own gradient. */
-fun bannerColors(p: UserProfile): Pair<Color, Color> =
+fun bannerColors(p: UserProfile, auto: Color? = null): Pair<Color, Color> =
     BannerStyles.getOrNull(p.bannerStyle)?.let { it.from to it.to }
-        ?: AvatarStyles[p.avatar.mod(AvatarStyles.size)].let { it.from to it.to }
+        ?: if (p.accent != 0) Color(p.accent).let { it to androidx.compose.ui.graphics.lerp(it, Color.White, 0.35f) }
+        else (if (p.glow != 0) Color(p.glow) else auto ?: AvatarStyles[p.avatar.mod(AvatarStyles.size)].from).let {
+            it to androidx.compose.ui.graphics.lerp(it, Color(0xFF14101F), 0.55f)
+        }
+
+/** The colours of the avatar's glow and ring: the chosen glow, else the accent, else what the avatar picture suggests. */
+fun profileColors(p: UserProfile, auto: Color? = null): Pair<Color, Color> {
+    val base = when {
+        p.glow != 0 -> Color(p.glow)
+        p.accent != 0 -> Color(p.accent)
+        else -> auto ?: AvatarStyles[p.avatar.mod(AvatarStyles.size)].from
+    }
+    return base to androidx.compose.ui.graphics.lerp(base, Color.White, 0.35f)
+}
+
+/** Accent swatches offered in the profile editor (ARGB). */
+val ProfileAccents = listOf(
+    0xFFFF5C8A.toInt(), 0xFFFF7A18.toInt(), 0xFFF5C518.toInt(), 0xFF38EF7D.toInt(), 0xFF00C6FF.toInt(),
+    0xFF5B7CFF.toInt(), 0xFF9B5CFF.toInt(), 0xFFE94057.toInt(), 0xFFEEF2F3.toInt(),
+    0xFF00E5C8.toInt(), 0xFFB5E61D.toInt(), 0xFFFF8FB8.toInt(), 0xFF7A5CFF.toInt()
+)
+
+/**
+ * Avatar on a halo: a larger disc behind the picture holding anime art, a gradient preset, or a soft glow in the
+ * profile colours, with a sweep ring around the avatar. The avatar itself is [avatar] dp; the halo adds 44 dp.
+ */
+@Composable
+fun AvatarStage(profile: UserProfile, avatar: Dp, modifier: Modifier = Modifier) {
+    val (c1, c2) = profileColors(profile, rememberAvatarGlow(profile))
+    val round = profile.avatarShape == 0
+    val halo = avatar + 44.dp
+    val haloShape = if (round) androidx.compose.foundation.shape.CircleShape else RoundedCornerShape(30)
+    Box(modifier.size(halo), Alignment.Center) {
+        Box(
+            Modifier.size(halo).clip(haloShape).background(
+                BannerStyles.getOrNull(profile.avatarBgStyle)?.let { Brush.linearGradient(listOf(it.from, it.to)) }
+                    ?: Brush.radialGradient(listOf(c1.copy(alpha = 0.45f), Color.Transparent))
+            )
+        ) {
+            if (profile.avatarBgUrl.isNotBlank()) {
+                coil.compose.AsyncImage(profile.avatarBgUrl, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.45f)))))
+            }
+        }
+        ProfilePic(profile, avatar, circle = round, ring = true)
+    }
+}
 
 /** Profile header backdrop: anime banner art or a gradient, fading into [fade] (normally the screen background) at the bottom. */
 @Composable
 fun ProfileBanner(profile: UserProfile, modifier: Modifier = Modifier, fade: Color = MaterialTheme.colorScheme.background, fadeStrength: Float = 1f) {
-    val (from, to) = bannerColors(profile)
+    val (from, to) = bannerColors(profile, rememberAvatarGlow(profile))
     Box(modifier.background(Brush.linearGradient(listOf(from, to)))) {
         if (profile.bannerUrl.isNotBlank()) coil.compose.AsyncImage(
             profile.bannerUrl, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop

@@ -11,21 +11,22 @@ import androidx.compose.ui.graphics.Color
 val MonoBorder = Color.White.copy(alpha = 0.10f)
 
 /**
- * monochrome theme: pure black surfaces, white accent, black text on white.
+ * Player / stream picker theme: pure black surfaces with the app's own accent colour (so a chosen accent shows up here too).
  * Typography and shapes are inherited, so fonts and text scale still follow the user's settings.
  */
 @Composable
 fun MonoTheme(content: @Composable () -> Unit) {
-    val scheme = remember {
-        ottColorScheme(Color.White, ThemeMode.AMOLED).copy(
-            surfaceContainerLow = Color(0xFF0A0A0A),
-            surfaceContainer = Color(0xFF111111),
-            surfaceContainerHigh = Color(0xFF161616),
-            surfaceContainerHighest = Color(0xFF1E1E1E),
-            outlineVariant = Color(0xFF2A2A2A),
+    val accent = MaterialTheme.colorScheme.primary
+    val scheme = remember(accent) {
+        ottColorScheme(accent, ThemeMode.AMOLED).copy(
+            surfaceContainerLow = Color(0xFF101010),
+            surfaceContainer = Color(0xFF161616),
+            surfaceContainerHigh = Color(0xFF2C2C2C),
+            surfaceContainerHighest = Color(0xFF383838),
+            outlineVariant = Color(0xFF343434),
             primaryContainer = Color(0xFF242424),
             onPrimaryContainer = Color.White,
-            onSurfaceVariant = Color(0xFFA0A0A0),
+            onSurfaceVariant = SubtextGray,
         )
     }
     MaterialTheme(colorScheme = scheme, typography = MaterialTheme.typography, shapes = MaterialTheme.shapes) {

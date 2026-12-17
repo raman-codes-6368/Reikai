@@ -33,6 +33,8 @@ sealed interface MangaRoute {
     data class Details(val key: String) : MangaRoute
     data class Reader(val key: String, val chapterUrl: String) : MangaRoute
     data object Extensions : MangaRoute
+    /** Your library, new chapters, history and downloads. */
+    data object Library : MangaRoute
 }
 
 /** Cover art, requested with the source's own headers (many sites refuse images without a referer). */

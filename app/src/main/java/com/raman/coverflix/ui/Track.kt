@@ -109,7 +109,6 @@ fun TrackDialog(data: AppData, t: Title, onClose: () -> Unit, onConnect: () -> U
         actions = {
             if (existing != null) {
                 DialogButton("Remove", ::remove, danger = true, enabled = !busy)
-                Spacer(Modifier.weight(1f))
             }
             DialogButton("Cancel", onClose)
             DialogButton(if (busy) "Saving…" else "Save", ::save, primary = true, enabled = !busy)
@@ -184,7 +183,6 @@ fun ListStatusDialog(data: AppData, t: Title, onClose: () -> Unit) {
         actions = {
             if (current != null) {
                 DialogButton("Remove", { data.setListStatus(t, null); onClose() }, danger = true)
-                Spacer(Modifier.weight(1f))
             }
             DialogButton("Close", onClose)
         }

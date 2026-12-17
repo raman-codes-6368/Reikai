@@ -127,7 +127,7 @@ private fun Slide(
             Text(label, Modifier.weight(1f), color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(shown, fontWeight = FontWeight.Bold)
         }
-        Slider(value.coerceIn(range.start, range.endInclusive), onChange, valueRange = range, steps = steps)
+        FlixSlider(value.coerceIn(range.start, range.endInclusive), onChange, valueRange = range, steps = steps)
     }
 }
 
@@ -222,10 +222,6 @@ private fun FontPicker() {
             })
         }
     }
-    Text(
-        "Add your own TTF or OTF fonts. They are kept on this device.",
-        color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall
-    )
 }
 
 /** The settings page is the same editor the player's panel shows. */
@@ -263,10 +259,6 @@ internal fun SubtitleStyleControls() {
             Chips(
                 listOf(0 to "None", 1 to "Outline", 2 to "Shadow", 3 to "Raised", 4 to "Outline + shadow"), -1
             ) { p.applyEdgePreset(it) }
-            Text(
-                "A quick start. Fine-tune the outline and shadow below.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall
-            )
         }
 
         Group("Outline") {

@@ -184,7 +184,7 @@ fun DetailScreen(
     }
     var logo by remember(t.key) { mutableStateOf(Tmdb.cachedLogo(t)) }
     LaunchedEffect(t.key, data.tmdbKey) {
-        if (logo == null && data.tmdbKey.isNotBlank() && !Tmdb.logoKnown(t)) {
+        if (logo == null && !Tmdb.logoKnown(t)) {
             val found = Tmdb.logo(data.tmdbKey, t)
             awaitSettled()
             logo = found
@@ -256,7 +256,11 @@ fun DetailScreen(
     val shownRating = rememberShownRating(t)
     val saved = data.isWatched(t)
     val routeActive = LocalRouteActive.current
-        val entry = if (isAnime) data.trackFor(t) else null
+    // The list buttons follow the season picker: every AniList / MyAnimeList season is its own entry.
+    val pickedSeason = if (useSeasons) animeSeasons.selected else null
+    val listTitle = pickedSeason?.toTitle()?.takeIf { it.id != t.id } ?: t
+    val seasonName = pickedSeason?.let { animeSeasons.labelOf(it.id) }
+        val entry = if (isAnime) data.trackFor(listTitle) else null
     val canWatchMovie = !isSeries && t.kind == Kind.MOVIE && imdb != null && canStream
 
     /** Episode number that list sync may use: only plain season-1 numbering of an anime maps to AniList / MAL. */
@@ -350,7 +354,7 @@ fun DetailScreen(
     }
 
     Box(Modifier.fillMaxSize().background(cs.background)) {
-        Column(Modifier.fillMaxSize().blurSource(LocalHaze.current).nestedScroll(stretch.nestedScrollConnection).verticalScroll(scroll)) {
+        Column(Modifier.fillMaxSize().nestedScroll(stretch.nestedScrollConnection).flixVerticalScroll(scroll)) {
             Box(
                 Modifier.fillMaxWidth()
                     .heroStretchHeight(heroH) { stretch.stretchPx }
@@ -424,7 +428,7 @@ fun DetailScreen(
                     Column(Modifier.weight(1f)) {
                         Text(
                             listOf(kindLabel(t.kind), t.extra).filter { it.isNotBlank() }.joinToString("  ·  ").uppercase(),
-                            color = Color.White.copy(alpha = 0.72f),
+                            color = Color.White,
                             style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 2.sp), fontWeight = FontWeight.SemiBold,
                             maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
@@ -474,15 +478,15 @@ fun DetailScreen(
             }
 
             Column(Modifier.padding(horizontal = 20.dp)) {
-                val myStatus = data.statusOf(t)
+                val myStatus = data.statusOf(listTitle)
                 val watchAction = DetailAction(
                     myStatus?.let { "My list: ${it.label}" } ?: "Add to my list",
-                    myStatus?.let { listStatusIcon(it) } ?: Ti.Plus, saved
-                ) { data.listTarget = t }
+                    myStatus?.let { listStatusIcon(it) } ?: Ti.Plus, data.isWatched(listTitle)
+                ) { data.listTarget = listTitle }
                 val trackAction = if (isAnime) DetailAction(
-                    if (entry != null) "On your list: ${entry.status.label}" else "Add to AniList / MyAnimeList",
+                    listOfNotNull(seasonName, entry?.status?.label ?: "Add to AniList / MyAnimeList").joinToString(": "),
                     Ti.ListCheck, entry != null
-                ) { data.trackTarget = t } else null
+                ) { data.trackTarget = listTitle } else null
                 DetailActionRow(cta.label, cta.icon, { downloading = false; cta.onClick() }, listOfNotNull(trackAction, watchAction), Modifier.padding(top = 6.dp).tvInitialFocus())
                 if (entry != null) {
                     var bumping by remember { mutableStateOf(false) }
@@ -495,7 +499,7 @@ fun DetailScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(
-                                    entry.status.label.uppercase(), color = cs.primary,
+                                    entry.status.label.uppercase(), color = cs.onSurface,
                                     style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Black
                                 )
                                 Text(
@@ -516,7 +520,7 @@ fun DetailScreen(
                                         entry.status == ListStatus.PLANNING || entry.status == ListStatus.PAUSED -> ListStatus.WATCHING
                                         else -> entry.status
                                     }
-                                    val r = data.saveTrack(t, st, np, entry.score)
+                                    val r = data.saveTrack(listTitle, st, np, entry.score)
                                     Toast.makeText(ctx, r.message, Toast.LENGTH_SHORT).show()
                                     bumping = false
                                 }
@@ -572,12 +576,12 @@ fun DetailScreen(
                         Text(
                             t.overview,
                             maxLines = if (expanded) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp), color = cs.onSurface.copy(alpha = 0.82f)
+                            style = MaterialTheme.typography.bodyLarge.copy(lineHeight = 25.sp), color = cs.onSurface
                         )
                         if (t.overview.length > 180) {
                             Text(
                                 if (expanded) "Show less" else "More", Modifier.padding(top = 6.dp),
-                                color = cs.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold
+                                color = cs.onSurface, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold
                             )
                         }
                     }
@@ -591,7 +595,7 @@ fun DetailScreen(
                             Text(
                                 it, Modifier.clip(RoundedCornerShape(50)).border(0.75.dp, CardBorderColor, RoundedCornerShape(50))
                                     .padding(horizontal = 14.dp, vertical = 7.dp),
-                                color = cs.onSurface.copy(alpha = 0.85f), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium
+                                color = cs.onSurface, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium
                             )
                         }
                     }
@@ -663,7 +667,7 @@ fun DetailScreen(
                     }) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
                             items(directors, key = { it.id.ifBlank { it.name } }) { member ->
-                                val bg = cs.onSurface.copy(alpha = 0.08f)
+                                val bg = cs.surfaceContainerHighest
                                 val fg = cs.onSurface.copy(alpha = 0.8f)
                                 Column(
                                     Modifier.width(90.dp).clip(RoundedCornerShape(16.dp))
@@ -682,16 +686,7 @@ fun DetailScreen(
                                             contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()
                                         )
                                     }
-                                    Text(
-                                        member.name, Modifier.padding(top = 8.dp), maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis,
-                                        textAlign = TextAlign.Center, color = cs.onSurface,
-                                        style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        if (isAnime) "Director" else detail?.directorLabel ?: "Director", maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                        textAlign = TextAlign.Center, color = cs.onSurfaceVariant,
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
+                                    CardCaption(member.name, if (isAnime) "Director" else detail?.directorLabel ?: "Director", MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), MaterialTheme.typography.labelSmall, Modifier.padding(top = 8.dp).fillMaxWidth(), TextAlign.Center)
                                 }
                             }
                         }
@@ -713,7 +708,7 @@ fun DetailScreen(
                     }) {
                         LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(horizontal = 20.dp)) {
                             itemsIndexed(cast) { i, member ->
-                                val bg = cs.onSurface.copy(alpha = 0.08f)
+                                val bg = cs.surfaceContainerHighest
                                 val fg = cs.onSurface.copy(alpha = 0.8f)
                                 Column(
                                     Modifier.width(90.dp).clip(RoundedCornerShape(16.dp))
@@ -732,16 +727,7 @@ fun DetailScreen(
                                             contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize()
                                         )
                                     }
-                                    Text(
-                                        member.name, Modifier.padding(top = 8.dp), maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis,
-                                        textAlign = TextAlign.Center, color = cs.onSurface,
-                                        style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold
-                                    )
-                                    Text(
-                                        member.role.ifBlank { " " }, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                        textAlign = TextAlign.Center, color = cs.onSurfaceVariant,
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
+                                    CardCaption(member.name, member.role.ifBlank { " " }, MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold), MaterialTheme.typography.labelSmall, Modifier.padding(top = 8.dp).fillMaxWidth(), TextAlign.Center)
                                 }
                             }
                         }
@@ -760,8 +746,7 @@ fun DetailScreen(
                                     Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(16.dp)).background(cs.surfaceContainerHigh),
                                     contentScale = ContentScale.Crop
                                 )
-                                Text(title.name, Modifier.padding(top = 8.dp), maxLines = 2, minLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge)
-                                Text(label, color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+                                CardCaption(title.name, label, MaterialTheme.typography.labelLarge, MaterialTheme.typography.labelSmall, Modifier.padding(top = 8.dp))
                             }
                         }
                     }
@@ -792,7 +777,7 @@ fun DetailScreen(
                 }.distinctBy { it.first }
                 if (rows.isNotEmpty()) {
                     SectionHeader("Details", Modifier.padding(top = 30.dp, bottom = 12.dp))
-                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(cs.surfaceContainerHigh.copy(alpha = 0.48f)).border(0.75.dp, CardBorderColor.copy(alpha = 0.08f), RoundedCornerShape(22.dp))) {
+                    Column(Modifier.fillMaxWidth().clip(FlixCardShape).background(cs.surfaceContainer)) {
                         rows.forEachIndexed { i, (label, value) ->
                             Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 13.dp), verticalAlignment = Alignment.Top) {
                                 Text(label, Modifier.width(112.dp), color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)

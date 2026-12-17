@@ -1,5 +1,8 @@
 package com.raman.coverflix.ui
 
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.ui.layout.ContentScale
@@ -41,54 +44,56 @@ import androidx.compose.ui.unit.dp
 
 /** Downloads page, opened from the download button in the Movies / Anime top bars. */
 @Composable
-fun DownloadsScreen(onBack: () -> Unit, onPlay: (String, String, PlayCtx?) -> Unit) {
+fun DownloadsScreen(onBack: (() -> Unit)?, onPlay: (String, String, PlayCtx?) -> Unit) {
     val cs = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxSize().background(cs.background).statusBarsPadding()) {
-        Row(
-            Modifier.fillMaxWidth().padding(start = 12.dp, end = 20.dp, top = 8.dp, bottom = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            GlassIconButton(Ti.ArrowLeft, "Back", onBack, solid = 1f)
-            Text(
-                "Downloads", Modifier.padding(start = 14.dp), color = cs.primary,
-                style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold
-            )
-        }
-        val ctx = androidx.compose.ui.platform.LocalContext.current
-        val pickFolder = rememberFolderPicker()
-        Box(Modifier.padding(horizontal = 20.dp, vertical = 8.dp).flixCard()) {
-            DialogOption(
-                DownloadFolder.label()?.let { "Saving to $it" } ?: "Choose download folder", DownloadFolder.uri != null, pickFolder,
-                subtitle = if (DownloadFolder.uri == null) "Downloads are only kept inside the app" else "Tap to change", icon = Ti.Download
-            )
-        }
-        var items by remember { mutableStateOf<List<DownloadStore.Item>?>(null, androidx.compose.runtime.neverEqualPolicy()) }
-        // Progress changes inside the same Download objects, so every poll must redraw (neverEqualPolicy).
-        var tick by remember { mutableStateOf(0) }
-        LaunchedEffect(Unit) { while (true) { items = DownloadStore.list(ctx); tick++; delay(1000) } }
-        val list = items
-        if (list == null) Box(Modifier.fillMaxSize())
-        else if (list.isNotEmpty()) LazyColumn(
-            Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 120.dp),
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val pickFolder = rememberFolderPicker()
+    var items by remember { mutableStateOf<List<DownloadStore.Item>?>(null, androidx.compose.runtime.neverEqualPolicy()) }
+    // Progress changes inside the same Download objects, so every poll must redraw (neverEqualPolicy).
+    var tick by remember { mutableStateOf(0) }
+    val active = LocalRouteActive.current
+    LaunchedEffect(active) { while (active) { items = DownloadStore.list(ctx); tick++; delay(1000) } }
+    val list = items
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    val status = androidx.compose.foundation.layout.WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    Box(Modifier.fillMaxSize().background(cs.background)) {
+        FlixLazyColumn(
+            Modifier.fillMaxSize(), state = listState,
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = status + if (onBack == null) 66.dp else 8.dp, bottom = 120.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            items(list, key = { it.id }) { d -> DownloadCard(d, onPlay, tick) }
-        } else Column(
-            Modifier.fillMaxSize().padding(horizontal = 40.dp).padding(bottom = 120.dp),
-            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
-        ) {
-            Box(Modifier.size(84.dp).clip(CircleShape).background(cs.primary.copy(alpha = 0.12f)), Alignment.Center) {
-                Icon(Ti.Download, null, Modifier.size(36.dp), tint = cs.primary)
+            if (onBack != null) item(key = "header") {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    GlassIconButton(Ti.ArrowLeft, "Back", onBack, solid = 1f)
+                    Text("Downloads", Modifier.padding(start = 14.dp), color = cs.onSurface, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
+                }
             }
-            Text(
-                "No downloads yet", Modifier.padding(top = 20.dp), color = cs.onSurface,
-                style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold
-            )
-            Text(
-                "Titles you download will appear here.", Modifier.padding(top = 6.dp), color = cs.mutedText,
-                style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center
-            )
+            item(key = "folder") {
+                Box(Modifier.flixCard()) {
+                    DialogOption(
+                        DownloadFolder.label()?.let { "Saving to $it" } ?: "Choose download folder", DownloadFolder.uri != null, pickFolder,
+                        subtitle = if (DownloadFolder.uri == null) "Downloads are only kept inside the app" else "Tap to change", icon = Ti.Download
+                    )
+                }
+            }
+            if (list != null && list.isNotEmpty()) items(list, key = { it.id }) { d -> DownloadCard(d, onPlay, tick) }
+            else if (list != null) item(key = "empty") {
+                Column(
+                    Modifier.fillMaxWidth().fillParentMaxHeight(0.7f).padding(horizontal = 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
+                ) {
+                    Box(Modifier.size(84.dp).clip(CircleShape).background(cs.primary.copy(alpha = 0.12f)), Alignment.Center) {
+                        Icon(Ti.Download, null, Modifier.size(36.dp), tint = cs.primary)
+                    }
+                    Text("No downloads yet", Modifier.padding(top = 20.dp), color = cs.onSurface, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text("Titles you download will appear here.", Modifier.padding(top = 6.dp), color = cs.mutedText, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
+                }
+            }
         }
+        ProgressiveBlurEdge(top = true, height = 100.dp, modifier = Modifier.align(Alignment.TopCenter), alpha = {
+            if (listState.firstVisibleItemIndex > 0) 1f else (listState.firstVisibleItemScrollOffset / 120f).coerceIn(0f, 1f)
+        })
+        if (onBack == null) FlixTopBar("Downloads", 1f, scrollPx = { if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else Int.MAX_VALUE / 2 })
     }
 }
 

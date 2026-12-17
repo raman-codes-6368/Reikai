@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.ui.focus.onFocusChanged
@@ -32,17 +33,12 @@ import com.raman.coverflix.data.MediaCollection
 import kotlinx.coroutines.delay
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.runtime.CompositionLocalProvider
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.hazeEffect
-import dev.chrisbanes.haze.hazeSource
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.animation.Crossfade
 import androidx.compose.ui.unit.IntOffset
-import dev.chrisbanes.haze.rememberHazeState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.fadeIn
@@ -72,6 +68,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -108,6 +105,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.raman.coverflix.data.AppData
 import com.raman.coverflix.data.PersonRef
 import com.raman.coverflix.data.PlayCtx
@@ -124,6 +122,7 @@ sealed interface Route {
     data class Manga(val screen: MangaRoute) : Route
     data class Schedule(val unused: Boolean = true) : Route
     data class Person(val ref: PersonRef) : Route
+    data object Profile : Route
 }
 
 /** False while a screen is covered by another one (or a tab is hidden): autoplaying carousels and trailers pause. */
@@ -174,8 +173,9 @@ private val tabs = listOf(
     Tab("Movies", Ti.LuClapperboard, Ti.LuClapperboardFilled),
     Tab("Anime", Ti.LuSparkles, Ti.LuSparklesFilled),
     Tab("Manga", Ti.LuBook, Ti.LuBookFilled),
-    // The last destination is the active profile's avatar in an accent ring; Settings lives in the Profile tab's top bar.
-    Tab("Profile", null, null, isProfile = true)
+    // Settings is the last destination; the profile is the avatar button at the top right of every tab.
+    Tab("Downloads", Ti.DownloadSquare, Ti.DownloadSquareFilled),
+    Tab("Settings", Ti.Settings, Ti.SettingsFilled)
 )
 
 @Composable
@@ -183,7 +183,6 @@ fun CoverFlixApp() {
     val ctx = LocalContext.current
     val data = remember { AppData(Prefs(ctx.applicationContext)) }
     remember { DownloadFolder.init(ctx) }
-    val haze = rememberHazeState()
     // Process still alive (app was only in the background): come back exactly as it was left.
     val live = remember { LiveState.take().takeIf { data.onboarded } }
     // Process was gone: a video left open last time waits in the mini player, paused, once the app has started normally.
@@ -202,6 +201,7 @@ fun CoverFlixApp() {
     var watch by remember { mutableStateOf(live?.watch) }
     val watchCovers = watch?.let { it.mode != WatchMode.MINI } == true
     // A fresh launch always opens on Movies.
+    var navHidden by remember { mutableStateOf(false) }
     var tab by remember { mutableIntStateOf(live?.tab ?: 0) }
     // Leaving (activity rebuilt, Back-exit, Android reclaiming the window): remember everything for the same process.
     // Declared before the video, so the player has already stored its position when this runs.
@@ -230,21 +230,29 @@ fun CoverFlixApp() {
         com.raman.coverflix.manga.MangaStore.load(ctx, data.activeProfileId)
     }
     val bg = MaterialTheme.colorScheme.background
-    var barHidden by remember { mutableStateOf(false) }
-    val scrollConn = remember {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (available.y < -10f) barHidden = true else if (available.y > 10f) barHidden = false
-                return Offset.Zero
+    val top = stack.lastOrNull { !it.closing }
+    LaunchedEffect(tab, top) { navHidden = false }
+    // The avatar button at the top right of every tab opens the profile page above the tabs.
+    // Swiping the avatar up / down moves between profiles; a locked one asks for its PIN first.
+    val unlockFor = remember { mutableStateOf<com.raman.coverflix.data.UserProfile?>(null) }
+    val profileButton = remember(data) {
+        val f: @Composable () -> Unit = {
+            ProfileTopButton(data, onLocked = { unlockFor.value = it }) {
+                if (stack.none { it.route == Route.Profile && !it.closing }) stack.add(NavEntry(Route.Profile, tab))
             }
         }
+        f
     }
-    val top = stack.lastOrNull { !it.closing }
-    LaunchedEffect(tab, top) { barHidden = false }
 
-    fun push(r: Route) { stack.add(NavEntry(r, tab)) }
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    val keyboard = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
+    fun push(r: Route) {
+        focusManager.clearFocus(force = true)
+        keyboard?.hide()
+        stack.add(NavEntry(r, tab))
+    }
     fun pop() { stack.lastOrNull { !it.closing }?.closing = true }
-    fun goProfile(page: String) { stack.clear(); openProfilePage(page); tab = 3; watch?.mode = WatchMode.MINI }
+    fun goProfile(page: String) { stack.clear(); openProfilePage(page); tab = 4; watch?.mode = WatchMode.MINI }
     val open: (Title) -> Unit = { title -> data.addRecent(title); push(Route.Detail(title)) }
     // Tapping a "continue watching" card goes straight back into the show at the right episode and second.
     val resumeTitle: (Title) -> Unit = { title -> data.addRecent(title); push(Route.Detail(title, resume = true)) }
@@ -328,7 +336,7 @@ fun CoverFlixApp() {
     }
 
     CompositionLocalProvider(
-        LocalHaze provides haze, LocalHapticFeedback provides rememberFlixHapticFeedback(),
+        LocalProfileButton provides profileButton, LocalHapticFeedback provides rememberFlixHapticFeedback(),
         LocalMiniInset provides 0.dp,
         // TV: every plain clickable shows the white focus ring instead of a ripple nobody can see from the couch.
         LocalIndication provides (if (tv) FocusRing else LocalIndication.current)
@@ -339,7 +347,7 @@ fun CoverFlixApp() {
         val playerCovers = watch?.mode == WatchMode.FULL
         Box(Modifier.fillMaxSize().background(bg).onFocusChanged { TvFocus.hasFocus = it.hasFocus }) {
             Box(
-                Modifier.fillMaxSize().nestedScroll(scrollConn)
+                Modifier.fillMaxSize()
                     .graphicsLayer { alpha = if (stackCovers || playerCovers) 0f else 1f }
             ) {
                 TabsHost(
@@ -353,8 +361,9 @@ fun CoverFlixApp() {
                     onAccounts = { goProfile("accounts") },
                     onAppearance = { push(Route.Appearance) },
                     onDownloads = { push(Route.Downloads) },
+                    onPlayDownload = { url, name, pc -> play(url, name, pc) },
                     onSwitchProfile = { picking = true },
-                    barHidden = barHidden
+                    navHidden = navHidden, onNavHidden = { navHidden = it }
                 )
             }
             val shown = stack.toList()
@@ -366,7 +375,8 @@ fun CoverFlixApp() {
                     ) {
                         when (val r = e.route) {
                             Route.Tabs -> Unit
-                            Route.Appearance -> TabTheme(3) { AppearanceScreen(onBack = { pop() }) }
+                            Route.Profile -> TabTheme(4) { ProfilePageScreen(data, open, onSwitchProfile = { picking = true }, onBack = { pop() }) }
+                            Route.Appearance -> TabTheme(4) { AppearanceScreen(onBack = { pop() }) }
                             Route.Downloads -> TabTheme(e.tab) { DownloadsScreen(onBack = { pop() }, onPlay = { url, name, pc -> play(url, name, pc) }) }
                             is Route.Schedule -> TabTheme(1) { ScheduleScreen(data, onBack = { pop() }, onOpen = open) }
                             is Route.Detail -> DetailScreen(
@@ -389,6 +399,7 @@ fun CoverFlixApp() {
                                     is MangaRoute.Details -> MangaDetailScreen(screen.key, openManga, onBack = { pop() })
                                     is MangaRoute.Reader -> MangaReaderScreen(screen.key, screen.chapterUrl, onBack = { pop() })
                                     MangaRoute.Extensions -> MangaExtensionsScreen(data, onBack = { pop() })
+                                    MangaRoute.Library -> MangaLibraryScreen(data, openManga, onBack = { pop() })
                                 }
                             }
                         }
@@ -397,7 +408,7 @@ fun CoverFlixApp() {
             }
             // Bottom nav is covered by detail screens; on the tabs the mini bar sits just above it.
             val miniBottom by animateDpAsState(
-                if (top != null) 0.dp else if (tv) 24.dp else if (barHidden) 80.dp else 108.dp, spring(dampingRatio = 1f, stiffness = 400f), label = "miniBottom"
+                if (top != null) 0.dp else if (tv) 24.dp else if (navHidden) 0.dp else FlixDims.navHeight, spring(dampingRatio = 1f, stiffness = 400f), label = "miniBottom"
             )
             watch?.let { s ->
                 key(s) {
@@ -415,8 +426,8 @@ fun CoverFlixApp() {
                 val pill = RoundedCornerShape(50)
                 Text(
                     "Press back again to exit",
-                    Modifier.navigationBarsPadding().padding(bottom = if (tv) 40.dp else if (watch != null) 184.dp else 120.dp)
-                        .shadow(10.dp, pill).clip(pill).background(Color(0xE6111113)).border(0.5.dp, Color.White.copy(alpha = 0.12f), pill)
+                    Modifier.navigationBarsPadding().padding(bottom = if (tv) 40.dp else if (watch != null) 164.dp else 80.dp)
+                        .shadow(10.dp, pill).clip(pill).background(MaterialTheme.colorScheme.surfaceContainerHigh)
                         .padding(horizontal = 20.dp, vertical = 11.dp),
                     color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold
                 )
@@ -424,6 +435,12 @@ fun CoverFlixApp() {
             data.listTarget?.let { t -> ListStatusDialog(data, t, onClose = { data.listTarget = null }) }
             data.trackTarget?.let { t ->
                 TrackDialog(data, t, onClose = { data.trackTarget = null }, onConnect = { goProfile("accounts") })
+            }
+            unlockFor.value?.let { pr ->
+                PinEntryDialog(
+                    "Enter PIN", "${pr.name} is locked", { data.checkPin(pr.id, it) }, { unlockFor.value = null },
+                    { unlockFor.value = null; data.switchProfile(pr.id) }
+                )
             }
             if (onboarding) OnboardingScreen(data) { data.completeOnboarding(); onboarding = false; picking = false }
             else if (picking) WhoIsWatching(data) { picking = false }
@@ -489,28 +506,54 @@ private fun TabsHost(
     onCollection: (MediaCollection) -> Unit, onManga: (MangaRoute) -> Unit,
     onMangaSources: () -> Unit, onAccounts: () -> Unit,
     onAppearance: () -> Unit, onSwitchProfile: () -> Unit, onDownloads: () -> Unit,
-    barHidden: Boolean = false
+    onPlayDownload: (String, String, PlayCtx?) -> Unit,
+    navHidden: Boolean = false, onNavHidden: (Boolean) -> Unit = {}
 ) {
     val homeState = rememberLazyListState()
     val animeState = rememberLazyListState()
-    val mangaState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+    val mangaState = rememberLazyListState()
     val visited = remember { mutableListOf(tab) }
     if (tab !in visited) visited.add(tab)
     val displayed = visited.toList()
     val selectedIndex = displayed.indexOf(tab)
 
-    val haze = LocalHaze.current
     val tv = FlixLayout.isTv
+    // Bottom bar: slides away while you scroll down and comes back as soon as you scroll up (or switch tab).
+    val hide = remember { Animatable(0f) }
+    LaunchedEffect(navHidden) { hide.animateTo(if (navHidden) 1f else 0f, tween(320, easing = androidx.compose.animation.core.FastOutSlowInEasing)) }
+    val setHidden by androidx.compose.runtime.rememberUpdatedState(onNavHidden)
+    val navConn = remember {
+        object : NestedScrollConnection {
+            var acc = 0f
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                val dy = available.y
+                if (dy == 0f) return Offset.Zero
+                if ((dy > 0f) != (acc > 0f)) acc = 0f
+                acc += dy
+                if (acc < -56f) setHidden(true) else if (acc > 40f) setHidden(false)
+                return Offset.Zero
+            }
+        }
+    }
+    val navInsetPx = androidx.compose.foundation.layout.WindowInsets.navigationBars.getBottom(androidx.compose.ui.platform.LocalDensity.current)
     // TV: one requester per rail item, so Back (and entering the rail) lands on the current tab.
     val railFocus = remember { List(tabs.size) { androidx.compose.ui.focus.FocusRequester() } }
     var contentFocused by remember { mutableStateOf(false) }
     // TV: Back from inside a tab first moves to the side menu, like Google TV; from the menu it exits as usual.
     BackHandler(enabled = tv && active && contentFocused) { runCatching { railFocus[tab].requestFocus() } }
-    Box(Modifier.fillMaxSize().tvLayer(active)) {
+    Box(Modifier.fillMaxSize().tvLayer(active).then(if (tv) Modifier else Modifier.nestedScroll(navConn))) {
       Box(
           Modifier.fillMaxSize().padding(start = if (tv) TvRailWidth else 0.dp)
-              // The blur source re-records the whole page every frame; TV has no glass bar to feed, so it is skipped.
-              .then(if (haze != null && !tv) Modifier.hazeSource(haze) else Modifier)
+              // Phones: the page ends where the opaque bottom bar starts, so nothing hides behind it; as the bar slides
+              // away the page grows into the freed space (read in the layout phase, so no recomposition per frame).
+              .then(
+                  if (tv) Modifier else Modifier.layout { m, c ->
+                      val reserve = Math.round((FlixDims.navHeight.toPx() + navInsetPx) * (1f - hide.value))
+                      val h = (c.maxHeight - reserve).coerceAtLeast(0)
+                      val p = m.measure(c.copy(minHeight = h, maxHeight = h))
+                      layout(p.width, c.maxHeight) { p.place(0, 0) }
+                  }
+              )
               .then(
                   if (tv) Modifier.onFocusChanged { contentFocused = it.hasFocus }
                       // Right from the menu returns to the card that was focused before, not the nearest one.
@@ -533,7 +576,8 @@ private fun TabsHost(
                                         when (i) {
                                             0 -> HomeScreen(data, homeState, onOpen, onCollection, onDownloads, onResume)
                                             1 -> AnimeScreen(data, animeState, onOpen, onCollection, onAccounts, onDownloads, onResume, onSchedule)
-                                            2 -> MangaScreen(data, mangaState, onManga, onMangaSources)
+                                            2 -> MangaScreen(data, mangaState, onManga)
+                                            3 -> DownloadsScreen(onBack = null, onPlay = onPlayDownload)
                                             else -> ProfileScreen(data, onOpen, onAppearance, onSwitchProfile, onManga)
                                         }
                                     }
@@ -552,129 +596,114 @@ private fun TabsHost(
             if (tv) {
                 FlixSideRail(tab, onTab, data.activeProfile, railFocus, Modifier.align(Alignment.CenterStart).zIndex(3f))
             } else {
-                ProgressiveBlurEdge(top = false, height = 150.dp, modifier = Modifier.align(Alignment.BottomCenter).zIndex(2f))
-                FlixBottomBar(tab, onTab, data.activeProfile, barHidden, Modifier.align(Alignment.BottomCenter).zIndex(3f))
+                FlixBottomBar(tab, onTab, data.activeProfile, { hide.value }, Modifier.align(Alignment.BottomCenter).zIndex(3f))
             }
         }
     }
 }
 
 /**
- * Floating capsule glass bar: graphite tint over a real Haze blur (API 31+, opaque graphite below that), a hairline
- * translucent rim and one restrained shadow. A single dark-accent capsule slides behind the selected destination;
- * its icon takes the accent colour and its label turns bright. Inactive items are plain muted icon + label.
- * The Profile destination shows the active profile's avatar inside a round accent-coloured ring.
+ * Docked, fully opaque bottom bar: page colour, a single divider on top, and each destination stacked as
+ * a small icon over its name. The current one swaps to its filled icon and takes the accent (white with the Mono accent).
  */
 @Composable
-private fun FlixBottomBar(selected: Int, onSelect: (Int) -> Unit, profile: com.raman.coverflix.data.UserProfile, collapsed: Boolean, modifier: Modifier = Modifier) {
+private fun FlixBottomBar(
+    selected: Int, onSelect: (Int) -> Unit, profile: com.raman.coverflix.data.UserProfile, hide: () -> Float, modifier: Modifier = Modifier
+) {
     val cs = MaterialTheme.colorScheme
-    val haze = LocalHaze.current
-    val accent by animateColorAsState(cs.primary, tween(250, easing = FlixMotion.Standard), label = "navAccent")
-    val shape = RoundedCornerShape(FlixDims.navRadius)
-    val blur = android.os.Build.VERSION.SDK_INT >= 31
-    val graphite = cs.surfaceContainer
-    val idle = Color.White.copy(alpha = 0.50f)
-    // Scroll down: the bar shrinks to a slim icon-only capsule; scroll up (or switch tab): it grows back.
-    val cRaw by animateFloatAsState(if (collapsed) 1f else 0f, spring(dampingRatio = 1f, stiffness = 420f), label = "navCollapse")
-    val c = cRaw.coerceIn(0f, 1f) // spring overshoot would give negative sizes / fractions > 1 and crash
-    val barHeight = FlixDims.navHeight - (FlixDims.navHeight - 54.dp) * c
-    val widthFraction = 1f - 0.36f * c
-    val glass = HazeStyle(
-        backgroundColor = graphite,
-        tints = listOf(HazeTint(graphite.copy(alpha = 0.78f))),
-        blurRadius = 24.dp, noiseFactor = 0.02f
-    )
-
-    Box(
-        modifier.fillMaxWidth().navigationBarsPadding()
-            .padding(horizontal = 19.dp, vertical = 6.dp),
-        contentAlignment = Alignment.BottomCenter
+    Column(
+        modifier.fillMaxWidth().graphicsLayer { translationY = hide() * size.height }
+            .background(cs.background).navigationBarsPadding().height(FlixDims.navHeight)
     ) {
-        BoxWithConstraints(
-            Modifier.widthIn(max = 440.dp).fillMaxWidth(widthFraction).height(barHeight)
-                .shadow(14.dp, shape, ambientColor = Color.Black.copy(alpha = 0.35f), spotColor = Color.Black.copy(alpha = 0.35f))
-                .clip(shape)
-                .then(if (haze != null && blur) Modifier.hazeEffect(haze, glass) else Modifier)
-                .background(graphite.copy(alpha = if (blur && haze != null) 0f else 0.97f))
-                .border(0.5.dp, Color.White.copy(alpha = 0.10f), shape)
-        ) {
-            val inset = 5.dp
-            val slot = (maxWidth - inset * 2) / tabs.size
-            // BitChord-style indicator: one spring, stretching along its travel while it still has ground to cover.
-            var drag by remember { mutableFloatStateOf(0f) }
-            val target = selected + drag
-            val idx by animateFloatAsState(target, spring(dampingRatio = 0.72f, stiffness = 320f), label = "navPill")
-            val lag = kotlin.math.abs(target - idx).coerceIn(0f, 1f)
-            val current by androidx.compose.runtime.rememberUpdatedState(selected)
-            val select by androidx.compose.runtime.rememberUpdatedState(onSelect)
-            val slotPx by androidx.compose.runtime.rememberUpdatedState(with(androidx.compose.ui.platform.LocalDensity.current) { slot.toPx() })
-            Box(
-                Modifier.offset { IntOffset((inset + slot * idx).roundToPx(), 0) }.width(slot).fillMaxHeight()
-                    .padding(vertical = inset)
-                    .graphicsLayer { scaleX = 1f + lag * 0.16f; scaleY = 1f - lag * 0.08f }
-                    .clip(RoundedCornerShape(50))
-                    .background(accent.copy(alpha = 0.14f))
-            )
-            Row(
-                Modifier.fillMaxSize().padding(horizontal = inset).pointerInput(Unit) {
-                    detectHorizontalDragGestures(
-                        onDragCancel = { drag = 0f },
-                        onDragEnd = {
-                            val to = kotlin.math.round(current + drag).toInt().coerceIn(0, tabs.lastIndex)
-                            drag = 0f
-                            if (to != current) select(to)
-                        }
-                    ) { _, dx -> drag = (drag + dx / slotPx).coerceIn(-current.toFloat(), (tabs.lastIndex - current).toFloat()) }
-                }
-            ) {
-                tabs.forEachIndexed { i, tab ->
-                    val sel = i == selected
-                    val iconTint by animateColorAsState(if (sel) accent else idle, tween(250, easing = FlixMotion.Standard), label = "navIcon")
-                    val labelTint by animateColorAsState(if (sel) accent else idle, tween(250, easing = FlixMotion.Standard), label = "navLabel")
-                    val lift by animateFloatAsState(if (sel) 1f else 0f, spring(dampingRatio = 0.8f, stiffness = 500f), label = "navLift")
-                    Column(
-                        Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(50))
-                            .semantics { role = Role.Tab; this.selected = sel }
-                            .bounceClick(if (sel) Haptic.TICK else Haptic.CLICK) {
-                                if (!sel) onSelect(i)
-                            },
-                        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
-                    ) {
-                        Box(Modifier.size(28.dp).graphicsLayer { val sc = 1f + 0.06f * lift; scaleX = sc; scaleY = sc }, Alignment.Center) {
-                            if (tab.isProfile) {
-                                // Avatar in a round ring in the accent colour (dimmer while another tab is selected).
-                                val ringAlpha by animateFloatAsState(if (sel) 1f else 0.65f, tween(250, easing = FlixMotion.Standard), label = "navRing")
-                                Box(
-                                    Modifier.size(28.dp).border(2.dp, accent.copy(alpha = ringAlpha), CircleShape).padding(3.dp),
-                                    Alignment.Center
-                                ) { ProfilePic(profile, 22.dp, circle = true, ring = false) }
-                            } else {
-                                val outline = tab.icon!!
-                                val solid = tab.iconSolid!!
-                                Crossfade(sel, animationSpec = tween(160), label = "navIconFill") { isOn ->
-                                    Icon(if (isOn) solid else outline, tab.label, Modifier.size(24.dp), tint = iconTint)
-                                }
-                            }
-                        }
-                        // label folds away with the collapse (height + fade), leaving the icon centred
-                        Box(
-                            Modifier.padding(top = 3.dp * (1f - c)).height(16.dp * (1f - c)).graphicsLayer { alpha = 1f - c }
-                                .clip(RoundedCornerShape(0.dp)),
-                            Alignment.TopCenter
-                        ) {
-                            Text(
-                                tab.label, maxLines = 1, softWrap = false, color = labelTint,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = if (sel) FontWeight.Bold else FontWeight.SemiBold
-                            )
-                        }
-                    }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(cs.surfaceContainerHigh))
+        Row(Modifier.fillMaxSize()) {
+            tabs.forEachIndexed { i, tab ->
+                val sel = i == selected
+                val tint by animateColorAsState(if (sel) cs.primary else cs.onSurface, tween(180), label = "navTint")
+                Column(
+                    Modifier.weight(1f).fillMaxHeight()
+                        .semantics { role = Role.Tab; this.selected = sel }
+                        .bounceClick(if (sel) Haptic.TICK else Haptic.CLICK) { if (!sel) onSelect(i) },
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
+                ) {
+                    Icon(if (sel) tab.iconSolid!! else tab.icon!!, null, Modifier.size(22.dp), tint = tint)
+                    Text(
+                        tab.label, Modifier.padding(top = 3.dp), color = tint, maxLines = 1, softWrap = false,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, lineHeight = 13.sp),
+                        fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Medium
+                    )
                 }
             }
         }
     }
 }
 
+
+/**
+ * Round avatar button at the far right of every tab's top bar. A tap opens the profile page; swiping it up or down
+ * switches profile, like the account switcher in Google's apps: the avatar follows the finger, the next one slides
+ * in from below (or the previous from above) with a scale-and-fade, and it springs into place on release.
+ */
+@Composable
+private fun ProfileTopButton(data: AppData, onLocked: (com.raman.coverflix.data.UserProfile) -> Unit, onClick: () -> Unit) {
+    val size = LocalGlassButtonSize.current
+    val haptic = LocalHapticFeedback.current
+    val hPx = with(androidx.compose.ui.platform.LocalDensity.current) { size.toPx() }
+    var dragY by remember { mutableFloatStateOf(0f) }
+    val profiles = data.profiles.toList().distinctBy { it.id }
+    val n = profiles.size
+    val idx = profiles.indexOfFirst { it.id == data.activeProfileId }.coerceAtLeast(0)
+    val current = profiles.getOrNull(idx) ?: data.activeProfile
+    // Swipe up: the next profile rises from below. Swipe down: the previous one drops in from above.
+    val incoming = if (n > 1 && dragY != 0f) profiles[(idx + (if (dragY < 0f) 1 else -1) + n) % n] else null
+    val settle = androidx.compose.animation.core.spring<Float>(dampingRatio = 0.78f, stiffness = 380f)
+
+    Box(
+        Modifier.size(size).bounceClick(onClick).clip(CircleShape)
+            .draggable(
+                orientation = androidx.compose.foundation.gestures.Orientation.Vertical,
+                enabled = n > 1,
+                state = androidx.compose.foundation.gestures.rememberDraggableState { d -> dragY = (dragY + d * 0.9f).coerceIn(-hPx, hPx) },
+                onDragStopped = { v ->
+                    val list = data.profiles.toList().distinctBy { it.id }
+                    val i = list.indexOfFirst { it.id == data.activeProfileId }.coerceAtLeast(0)
+                    val dir = when {
+                        dragY < -hPx * 0.38f || v < -900f -> 1
+                        dragY > hPx * 0.38f || v > 900f -> -1
+                        else -> 0
+                    }
+                    val target = if (dir != 0 && list.size > 1) list[(i + dir + list.size) % list.size] else null
+                    if (target == null || target.locked) {
+                        androidx.compose.animation.core.animate(dragY, 0f, v, settle) { x, _ -> dragY = x }
+                        if (target != null) onLocked(target)
+                    } else {
+                        androidx.compose.animation.core.animate(dragY, -dir * hPx, v, settle) { x, _ -> dragY = x }
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        data.switchProfile(target.id)
+                        dragY = 0f
+                    }
+                }
+            ),
+        Alignment.Center
+    ) {
+        Box(
+            Modifier.graphicsLayer {
+                val p = (kotlin.math.abs(dragY) / hPx).coerceIn(0f, 1f)
+                translationY = dragY * 0.9f
+                scaleX = 1f - 0.35f * p; scaleY = 1f - 0.35f * p
+                alpha = 1f - 0.9f * p
+            }
+        ) { ProfilePic(current, size - 10.dp, circle = true, ring = false) }
+        if (incoming != null) Box(
+            Modifier.graphicsLayer {
+                val p = (kotlin.math.abs(dragY) / hPx).coerceIn(0f, 1f)
+                translationY = dragY + (if (dragY < 0f) hPx else -hPx)
+                scaleX = 0.65f + 0.35f * p; scaleY = 0.65f + 0.35f * p
+                alpha = p
+            }
+        ) { ProfilePic(incoming, size - 10.dp, circle = true, ring = false) }
+    }
+}
 
 /** Collapsed width of the TV side rail; the tab content is inset by this much. */
 private val TvRailWidth = 80.dp
@@ -692,16 +721,9 @@ private fun FlixSideRail(
     val cs = MaterialTheme.colorScheme
     var railFocused by remember { mutableStateOf(false) }
     val w by animateDpAsState(if (railFocused) TvRailExpanded else TvRailWidth, spring(dampingRatio = 1f, stiffness = 520f), label = "railWidth")
-    val scrim by animateFloatAsState(if (railFocused) 1f else 0f, tween(200), label = "railScrim")
     Box(
         modifier.fillMaxHeight().width(w)
-            .background(
-                Brush.horizontalGradient(
-                    0f to Color.Black,
-                    0.55f to Color.Black.copy(alpha = 0.55f + 0.4f * scrim),
-                    1f to Color.Black.copy(alpha = 0.85f * scrim)
-                )
-            )
+            .background(if (railFocused) cs.surfaceContainer else cs.background)
             .onFocusChanged { railFocused = it.hasFocus }
     ) {
         Column(
@@ -718,7 +740,7 @@ private fun FlixSideRail(
                     when { focused -> Color.White; sel -> cs.primary.copy(alpha = 0.22f); else -> Color.Transparent },
                     tween(140), label = "railItemBg"
                 )
-                val fg = when { focused -> Color.Black; sel -> cs.primary; else -> Color.White.copy(alpha = 0.62f) }
+                val fg = when { focused -> Color.Black; sel -> cs.primary; else -> Color.White }
                 Row(
                     Modifier.height(48.dp).then(if (railFocused) Modifier.fillMaxWidth() else Modifier.width(48.dp))
                         .focusRequester(itemFocus[i])

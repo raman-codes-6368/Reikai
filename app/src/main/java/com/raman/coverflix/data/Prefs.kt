@@ -19,6 +19,18 @@ data class UserProfile(
     /** Favourite anime covers pinned on the profile (max 6). */
     val covers: List<String> = emptyList(),
     val bio: String = "",
+    /** Anime art in the halo behind the avatar. Blank = use [avatarBgStyle]. */
+    val avatarBgUrl: String = "",
+    /** Gradient preset (BannerStyles index) for the halo behind the avatar. -1 = a soft glow in the profile colours. */
+    val avatarBgStyle: Int = -1,
+    /** Glow colour (ARGB) behind the avatar. 0 = adapt to the avatar picture. */
+    val glow: Int = 0,
+    /** Profile accent colour (ARGB) used for the header, ring and glow. 0 = take it from the banner / avatar. */
+    val accent: Int = 0,
+    /** 0 = circle avatar, 1 = rounded square. */
+    val avatarShape: Int = 0,
+    /** Profile sections the owner turned off: "stats", "favourites", "list", "anime", "recent". */
+    val hidden: List<String> = emptyList(),
     /** Profile lock: PBKDF2 hash + salt of the PIN. Blank = the profile is not locked. */
     val pinHash: String = "",
     val pinSalt: String = ""
@@ -86,6 +98,9 @@ class Prefs(ctx: Context) {
                     bannerStyle = o.optInt("bannerStyle", -1),
                     covers = o.optJSONArray("covers")?.let { c -> (0 until c.length()).map { i -> c.optString(i) }.filter { u -> u.isNotBlank() } }.orEmpty(),
                     bio = o.optString("bio"),
+                    avatarBgUrl = o.optString("avatarBgUrl"), avatarBgStyle = o.optInt("avatarBgStyle", -1),
+                    glow = o.optInt("glow", 0), accent = o.optInt("accent", 0), avatarShape = o.optInt("avatarShape", 0),
+                    hidden = o.optJSONArray("hidden")?.let { c -> (0 until c.length()).map { i -> c.optString(i) } }.orEmpty(),
                     pinHash = o.optString("pinHash"), pinSalt = o.optString("pinSalt")
                 )
             }
@@ -99,15 +114,19 @@ class Prefs(ctx: Context) {
                 JSONObject().put("id", it.id).put("name", it.name).put("avatar", it.avatar)
                     .put("avatarUrl", it.avatarUrl).put("bannerUrl", it.bannerUrl).put("bannerStyle", it.bannerStyle)
                     .put("covers", JSONArray(it.covers)).put("bio", it.bio)
+                    .put("avatarBgUrl", it.avatarBgUrl).put("avatarBgStyle", it.avatarBgStyle).put("accent", it.accent).put("glow", it.glow)
+                    .put("avatarShape", it.avatarShape).put("hidden", JSONArray(it.hidden))
                     .put("pinHash", it.pinHash).put("pinSalt", it.pinSalt)
             )
         }
         sp.edit().putString("profiles", a.toString()).apply()
     }
 
+    /** Milliseconds this profile has spent in the app. */
+
     fun wipeProfile(id: Int) {
         val e = sp.edit()
-        listOf("watchlist", "wlstatus", "recent", "progress", "history", "acct:anilist", "acct:mal", "library", "favchannels", "pending", "sync:anilist", "sync:mal", "adult").forEach { e.remove(if (id == 0) it else "p$id:$it") }
+        listOf("watchlist", "wlstatus", "recent", "progress", "history", "acct:anilist", "acct:mal", "library", "favchannels", "pending", "sync:anilist", "sync:mal", "adult", "usage_ms").forEach { e.remove(if (id == 0) it else "p$id:$it") }
         e.apply()
     }
 

@@ -373,7 +373,7 @@ fun ReikaiUpdateDialog(info: UpdateInfo, onDismiss: () -> Unit) {
             Box(
                 Modifier.fillMaxWidth().heightIn(max = 200.dp).clip(RoundedCornerShape(16.dp))
                     .background(cs.surfaceContainerHighest)
-                    .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 14.dp)
+                    .flixVerticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 14.dp)
             ) { Text(notes, color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium) }
         }
 

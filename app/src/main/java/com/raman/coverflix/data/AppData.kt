@@ -3,6 +3,7 @@ package com.raman.coverflix.data
 import android.content.Context
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
@@ -91,6 +92,7 @@ class AppData(private val prefs: Prefs) {
     val profiles = mutableStateListOf<UserProfile>().also { it.addAll(prefs.readProfiles()) }
     var activeProfileId by mutableIntStateOf(prefs.activeProfile)
         private set
+
     val activeProfile: UserProfile get() = profiles.firstOrNull { it.id == activeProfileId } ?: profiles.first()
 
     /** False on the very first launch: the tutorial and profile creation are shown once. */

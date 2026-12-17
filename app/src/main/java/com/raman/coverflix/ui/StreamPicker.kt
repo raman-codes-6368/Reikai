@@ -65,7 +65,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.foundation.layout.fillMaxSize
 
 /**
- * Full-screen stream picker: blurred artwork behind, the title's logo art up top, source and quality
+ * Full-screen stream picker: dimmed artwork behind, the title's logo art up top, source and quality
  * filters, then streams grouped by source. Results appear live as each addon answers.
  */
 @Composable
@@ -78,10 +78,7 @@ fun StreamPickerSheet(
     onPick: (Stream, List<SubtitleTrack>, StreamLang) -> Unit
 ) {
     var lang by remember(req) { mutableStateOf(preset) }
-    androidx.compose.ui.window.Dialog(
-        onDismissRequest = onClose,
-        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-    ) {
+    BottomSheetHost(onClose, maxHeightFraction = 0.92f, fixedHeight = true) {
         MonoTheme {
             val chosen = lang
             if (chosen == null) LanguageScreen(title, req.type == "anime" || title.kind == Kind.ANIME, onClose) { lang = it }
@@ -99,11 +96,10 @@ private fun LanguageScreen(title: Title, anime: Boolean, onClose: () -> Unit, on
             (l.code.equals(original.take(2), true) || (original.length > 3 && l.code.equals(original.substringBefore('-'), true)))
     // The language the content was made in comes first and is marked "(Original)".
     val options = (StreamLang.entries - hide).sortedWith(compareBy({ if (isOriginal(it)) 0 else if (it == StreamLang.ANY) 2 else 1 }))
-    Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding().navigationBarsPadding()) {
-        Row(Modifier.padding(12.dp)) { GlassIconButton(Ti.ArrowLeft, "Back", onClose) }
-        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().flixVerticalScroll(rememberScrollState()).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(title.name, color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
-            Text("Choose audio language", Modifier.padding(top = 8.dp, bottom = 20.dp), color = Color.White.copy(alpha = 0.72f))
+            Text("Choose audio language", Modifier.padding(top = 8.dp, bottom = 20.dp), color = Color.White)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 options.forEach { l -> FlixChip(if (isOriginal(l)) "${l.label} (Original)" else l.label, false, { onChoose(l) }) }
             }
@@ -149,7 +145,7 @@ private fun StreamsFullScreen(
         done = true
     }
     LaunchedEffect(title.key, data.tmdbKey) {
-        if (logo == null && data.tmdbKey.isNotBlank() && !com.raman.coverflix.data.Tmdb.logoKnown(title)) {
+        if (logo == null && !com.raman.coverflix.data.Tmdb.logoKnown(title)) {
             logo = com.raman.coverflix.data.Tmdb.logo(data.tmdbKey, title)
         }
     }
@@ -164,20 +160,20 @@ private fun StreamsFullScreen(
     val episodeLabel = req.label.substringAfter(" · ", "").takeIf { it.isNotBlank() }
     val art = title.backdrop ?: title.poster
 
-    Box(Modifier.fillMaxSize().background(Color.Black)) {
+    Box(Modifier.fillMaxSize()) {
         if (art != null) coil.compose.AsyncImage(
-            art, null, Modifier.fillMaxSize().graphicsLayer { alpha = 0.5f }.blur(16.dp),
+            art, null, Modifier.fillMaxSize().graphicsLayer { alpha = 0.18f },
             contentScale = androidx.compose.ui.layout.ContentScale.Crop
         )
         Box(
             Modifier.fillMaxSize().background(
                 androidx.compose.ui.graphics.Brush.verticalGradient(
-                    0f to Color.Black.copy(alpha = 0.55f), 0.35f to Color.Black.copy(alpha = 0.78f), 1f to Color.Black
+                    0f to cs.surfaceContainer.copy(alpha = 0.7f), 0.35f to cs.surfaceContainer.copy(alpha = 0.88f), 1f to cs.surfaceContainer
                 )
             )
         )
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.fillMaxSize()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 GlassIconButton(Ti.ArrowLeft, "Back", onClose)
                 Spacer(Modifier.weight(1f))
                 if (!done) FlixSpinner(Modifier.size(24.dp), color = Color.White, strokeWidth = 2.5.dp)
@@ -198,7 +194,7 @@ private fun StreamsFullScreen(
                     style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold
                 )
                 if (episodeLabel != null) Text(
-                    episodeLabel, Modifier.padding(top = 10.dp), color = Color.White.copy(alpha = 0.72f),
+                    episodeLabel, Modifier.padding(top = 10.dp), color = Color.White,
                     style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Medium
                 )
             }
@@ -238,7 +234,7 @@ private fun StreamsFullScreen(
                     Text(
                         if (autoState.found == 0) "Asking ${autoState.sources.coerceAtLeast(1)} source${if (autoState.sources == 1) "" else "s"} at once"
                         else "${autoState.found} stream${if (autoState.found == 1) "" else "s"} found",
-                        Modifier.padding(top = 4.dp), color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodyMedium
+                        Modifier.padding(top = 4.dp), color = Color.White, style = MaterialTheme.typography.bodyMedium
                     )
                     BouncyButton("Choose manually", Ti.Server, { manual = true }, Modifier.padding(top = 22.dp), filled = false)
                 }
@@ -246,7 +242,7 @@ private fun StreamsFullScreen(
                     Modifier.fillMaxWidth().weight(1f), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
                 ) {
                     FlixSpinner(Modifier.size(44.dp), color = Color.White, strokeWidth = 3.dp)
-                    Text("Finding sources…", Modifier.padding(top = 16.dp), color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.bodyMedium)
+                    Text("Finding sources…", Modifier.padding(top = 16.dp), color = Color.White, style = MaterialTheme.typography.bodyMedium)
                 }
                 streams.isEmpty() -> Box(Modifier.fillMaxWidth().weight(1f), Alignment.Center) {
                     EmptyStreams(
@@ -258,7 +254,7 @@ private fun StreamsFullScreen(
                 shown.isEmpty() -> Box(Modifier.fillMaxWidth().weight(1f), Alignment.Center) {
                     EmptyStreams("Nothing matches", "Try another quality or source filter.")
                 }
-                else -> LazyColumn(
+                else -> FlixLazyColumn(
                     Modifier.fillMaxWidth().weight(1f),
                     contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -361,7 +357,7 @@ fun StreamPickerContent(
             }
             streams.isEmpty() -> EmptyStreams("No streams found", "None of your addons or CloudStream sources returned a playable stream for this title.")
             shown.isEmpty() -> EmptyStreams("Nothing matches", "Try another quality or source filter.")
-            else -> LazyColumn(
+            else -> FlixLazyColumn(
                 Modifier.weight(1f, fill = false),
                 contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -420,7 +416,7 @@ private fun StreamCard(st: Stream, best: Boolean, current: Boolean, onClick: () 
             Text(facts, color = PlSecondary, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (current || best) Text(
-            if (current) "Playing" else "Best", Modifier.padding(start = 10.dp), color = cs.primary,
+            if (current) "Playing" else "Best", Modifier.padding(start = 10.dp), color = cs.onSurface,
             style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold
         )
     }

@@ -67,7 +67,7 @@ import kotlin.math.abs
 
 private enum class Step {
     WELCOME, LANGUAGE, LAYOUT, LOOK, PLAYBACK, ALERTS, DOWNLOADS,
-    TOUR_HOME, TOUR_ANIME, TOUR_PLAYER, TOUR_SETTINGS, PROFILE
+    TOUR_HOME, TOUR_ANIME, TOUR_PLAYER, TOUR_SETTINGS, TOUR_NEW, PROFILE
 }
 
 private val AccentChoices get() = ThemePresets.map { it.seed }
@@ -178,6 +178,12 @@ fun OnboardingScreen(data: AppData, onDone: () -> Unit) {
                             Ti.Bolt to "Settings, Streaming controls auto-resolve, quality and source health.",
                             Ti.Lock to "Settings, Security has profile lock. Settings is the gear on your Profile tab."
                         )
+                        Step.TOUR_NEW -> TourStep(
+                            Ti.Sparkles, "Fresh in Reikai",
+                            Ti.Adjustments to "Edit profile is now a short menu: avatar, banner, covers, colours and more, one page each.",
+                            Ti.VolumeOn to "In the player, swipe the left half for brightness and the right half for volume. The bar shows on the other side.",
+                            Ti.PlayerForward to "Hold the video to play at 2x. Full screen menus slide in from the side."
+                        )
                         Step.PROFILE -> ProfileSetup(
                             draft, { name = it.name; bio = it.bio; avatar = it.avatar; avatarUrl = it.avatarUrl },
                             characters, { characters = it }
@@ -205,7 +211,7 @@ fun OnboardingScreen(data: AppData, onDone: () -> Unit) {
 /** Title, one line of help, then the page's controls. */
 @Composable
 private fun StepPage(title: String, help: String, content: @Composable ColumnScope.() -> Unit) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp)) {
+    Column(Modifier.fillMaxSize().flixVerticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 8.dp)) {
         Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black)
         Text(
             help, Modifier.padding(top = 8.dp, bottom = 20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -283,8 +289,6 @@ private fun LayoutStep() {
 private fun LookStep() {
     val ui = FlixUiPrefs
     StepPage("Make it yours", "Colour, posters and navigation.") {
-        ChoiceRow("Theme", listOf(ThemeChoice.DARK to "Dark", ThemeChoice.AMOLED to "AMOLED Dark"), ui.themeChoice) { ui.updateThemeChoice(it) }
-        Spacer(Modifier.height(16.dp))
         Text("Accent colour", Modifier.padding(bottom = 10.dp), fontWeight = FontWeight.Bold)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             AccentChoices.forEach { c ->
@@ -364,9 +368,14 @@ private fun TourStep(hero: ImageVector, title: String, vararg points: Pair<Image
         ) { Icon(hero, null, Modifier.size(50.dp), tint = cs.primary) }
         Spacer(Modifier.height(20.dp))
         points.forEach { (icon, text) ->
-            Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.Top) {
-                Icon(icon, null, Modifier.size(24.dp), tint = cs.primary)
-                Text(text, Modifier.padding(start = 16.dp), style = MaterialTheme.typography.bodyLarge)
+            Row(
+                Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(20.dp)).background(cs.surfaceContainer).padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.size(42.dp).clip(RoundedCornerShape(14.dp)).background(cs.primary.copy(alpha = 0.16f)), Alignment.Center) {
+                    Icon(icon, null, Modifier.size(22.dp), tint = cs.primary)
+                }
+                Text(text, Modifier.padding(start = 14.dp), style = MaterialTheme.typography.bodyMedium)
             }
         }
     }
@@ -380,7 +389,7 @@ private fun ProfileSetup(
 ) {
     val cs = MaterialTheme.colorScheme
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
+        Modifier.fillMaxSize().flixVerticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         Spacer(Modifier.height(4.dp))

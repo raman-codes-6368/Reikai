@@ -82,7 +82,7 @@ fun SourcesList(data: AppData, open: (MangaRoute) -> Unit) {
     val ctx = LocalContext.current
     val sources = visibleSources(ctx, data)
     var settingsFor by remember { mutableStateOf<Source?>(null) }
-    LazyColumn(
+    FlixLazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = FlixDims.screenPad, end = FlixDims.screenPad, top = 6.dp, bottom = 150.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -184,14 +184,14 @@ fun MangaSourceScreen(data: AppData, route: MangaRoute.Source, open: (MangaRoute
         Row(Modifier.padding(horizontal = FlixDims.screenPad), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             DialogSearchField(query, { query = it }, "Search ${source.name}", Modifier.weight(1f))
             GlassIconButton(Ti.Search, "Search", { useFilters = false; submitted = query.trim(); generation++ }, solid = 1f)
+            if (filters.isNotEmpty()) GlassIconButton(Ti.Filter2, "Filters", { filtering = true }, solid = 1f)
         }
         ChipScroller {
             val plain = submitted.isBlank() && !useFilters
             FlixChip("Popular", plain && !latest, { latest = false; submitted = ""; query = ""; useFilters = false; generation++ })
             if (source.supportsLatest) FlixChip("Latest", plain && latest, { latest = true; submitted = ""; query = ""; useFilters = false; generation++ })
-            if (filters.isNotEmpty()) FlixChip("Filters", useFilters, { filtering = true })
         }
-        LazyVerticalGrid(
+        FlixLazyVerticalGrid(
             if (MangaPrefs.browseList) androidx.compose.foundation.lazy.grid.GridCells.Fixed(1) else mangaGrid(),
             Modifier.fillMaxSize(), state = grid,
             contentPadding = PaddingValues(start = FlixDims.screenPad, end = FlixDims.screenPad, bottom = 40.dp),
@@ -267,7 +267,7 @@ fun MangaSearchScreen(data: AppData, route: MangaRoute.Search, open: (MangaRoute
             GlassIconButton(Ti.Search, "Search", { submitted = query.trim() }, solid = 1f)
         }
         if (migrating) Loading()
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 40.dp)) {
+        FlixLazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 40.dp)) {
             if (submitted.isNotBlank()) items(sources, key = { it.source.id }) { ref ->
                 val id = ref.source.id
                 val list = results[id]
@@ -353,7 +353,7 @@ fun MangaExtensionsScreen(data: AppData, onBack: () -> Unit) {
 
     Column(Modifier.fillMaxSize()) {
         MangaHeader("Extensions", "${installed.size} installed", onBack)
-        LazyColumn(
+        FlixLazyColumn(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = FlixDims.screenPad, end = FlixDims.screenPad, bottom = 150.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -447,7 +447,7 @@ private fun FilterRow(filter: Filter<*>, changed: () -> Unit) {
         is Filter.CheckBox -> SwitchRow(filter.name, "", filter.state) { filter.state = it; changed() }
         is Filter.TriState -> Row(Modifier.fillMaxWidth().clickable { filter.state = (filter.state + 1) % 3; changed() }.padding(vertical = 10.dp)) {
             Text(filter.name, Modifier.weight(1f))
-            Text(listOf("Any", "Include", "Exclude")[filter.state.coerceIn(0, 2)], color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+            Text(listOf("Any", "Include", "Exclude")[filter.state.coerceIn(0, 2)], color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
         }
         is Filter.Text -> Column(Modifier.padding(vertical = 4.dp)) { ProfileField(filter.state, { filter.state = it; changed() }, filter.name) }
         is Filter.Select<*> -> {

@@ -27,10 +27,6 @@ object FlixUiPrefs {
     private const val PREFS = "coverflix_ui_prefs_v1"
     private var sp: SharedPreferences? = null
 
-    var themeChoice by mutableStateOf(ThemeChoice.AMOLED)
-        private set
-    var systemAmoled by mutableStateOf(false)
-        private set
     var dynamicColor by mutableStateOf(false)
         private set
     var seedArgb by mutableStateOf(DefaultSeedColor.toArgb())
@@ -66,10 +62,10 @@ object FlixUiPrefs {
         if (sp != null) return
         val p = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         sp = p
-        themeChoice = ThemeChoice.fromName(p.getString("theme_mode", null)) // AMOLED until the viewer picks Dark
-        systemAmoled = p.getBoolean("system_amoled", false)
         dynamicColor = false // Material You was removed: the accent colour is the only colour setting
         seedArgb = p.getInt("seed", DefaultSeedColor.toArgb()).let { if (intArrayOf(0xFFFF5C57.toInt(), 0xFFFF555B.toInt(), 0xFF0B6BCB.toInt(), 0xFF00897B.toInt(), 0xFF2E7D32.toInt(), 0xFFF2A900.toInt(), 0xFFE8590C.toInt(), 0xFFC2185B.toInt(), 0xFF5C6F7B.toInt(), 0xFFFF6B5E.toInt(), 0xFFA3E635.toInt(), 0xFFFF8C3B.toInt()).contains(it)) DefaultSeedColor.toArgb() else it }
+        // Undo the all-white accent an earlier build saved.
+        if (seedArgb == 0xFFFFFFFF.toInt()) seedArgb = DefaultSeedColor.toArgb()
         appFont = if (p.getBoolean("font_cfs_migrated", false)) AppFont.fromName(p.getString("app_font", null))
         else AppFont.COVERFLIX_SANS.also { p.edit().putBoolean("font_cfs_migrated", true).putString("app_font", it.name).apply() }
         fontScale = p.getFloat("font_scale", 1f).coerceIn(0.8f, 1.3f)
@@ -86,8 +82,6 @@ object FlixUiPrefs {
 
     private fun edit(block: SharedPreferences.Editor.() -> Unit) { sp?.edit()?.apply(block)?.apply() }
 
-    fun updateSystemAmoled(v: Boolean) { systemAmoled = v; edit { putBoolean("system_amoled", v) } }
-    fun updateThemeChoice(v: ThemeChoice) { themeChoice = v; edit { putString("theme_mode", v.name) } }
     fun setAccent(c: Color) {
         seedArgb = c.toArgb()
         edit { putInt("seed", c.toArgb()) }

@@ -1,6 +1,21 @@
 package com.raman.coverflix.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animate
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.style.TextAlign
+import kotlinx.coroutines.launch
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -53,17 +68,106 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 
 /*
- * Reikai dialog kit. Every dialog in the app uses these pieces so they look and behave the same:
+ * Reikai dialog kit. Every dialog in the app is a bottom sheet built from these pieces:
  *
- *  - one card: 24dp corners, hairline rim, max 400dp wide, a short fade + settle in (no bounce);
- *  - left-aligned header: heavy title with a thin red ink stroke under it (the same brush as the tab titles),
- *    optional plain subtitle, optional leading art (e.g. a poster);
+ *  - slides up from the bottom over a dimmed page; tap outside, press Back or drag it down to close;
+ *  - one surface: 28dp top corners, drag handle, no outline, max 560dp wide (centred on tablets);
+ *  - centred title with an optional quiet subtitle (or leading art such as a poster, left aligned);
  *  - scrolling body;
- *  - footer actions pinned to the bottom right: quiet text buttons, one filled pill for the main action.
+ *  - footer buttons side by side, full width: quiet grey pills, one accent pill for the main action.
  */
 
 /** Gap between body sections. */
-val DialogGap = 18.dp
+val DialogGap = 20.dp
+
+/** Makes a Dialog's own window cover the screen so the sheet can dock to the real bottom edge. */
+@Composable
+internal fun SheetWindow() {
+    val view = androidx.compose.ui.platform.LocalView.current
+    SideEffect {
+        val w = (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window ?: return@SideEffect
+        w.setLayout(android.view.WindowManager.LayoutParams.MATCH_PARENT, android.view.WindowManager.LayoutParams.MATCH_PARENT)
+        w.setDimAmount(0f)
+        w.setWindowAnimations(0) // the sheet animates itself
+        keepBarIconsLight(w)
+    }
+}
+
+/** Lets sheet content slide the sheet away (e.g. an "Apply" button) instead of just removing it. */
+val LocalSheetClose = androidx.compose.runtime.staticCompositionLocalOf<() -> Unit> { {} }
+
+/**
+ * The sheet itself: a dialog window with a dimmed page and a surface that slides up from the bottom. Back, an outside tap
+ * and a downward drag on the handle slide it away. [fixedHeight] makes it [maxHeightFraction] of the screen tall
+ * (for content that fills its space, like a list); otherwise it wraps its content up to that height.
+ */
+@Composable
+fun BottomSheetHost(
+    onDismiss: () -> Unit,
+    dismissOnOutside: Boolean = true,
+    maxHeightFraction: Float = 0.9f,
+    fixedHeight: Boolean = false,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    var closeRequests by remember { mutableIntStateOf(0) }
+    Dialog(
+        onDismissRequest = { if (dismissOnOutside) closeRequests++ },
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnClickOutside = false)
+    ) {
+        SheetWindow()
+        val cs = MaterialTheme.colorScheme
+        val scope = rememberCoroutineScope()
+        val progress = remember { Animatable(0f) }
+        var drag by remember { mutableFloatStateOf(0f) }
+        var closing by remember { mutableStateOf(false) }
+        LaunchedEffect(Unit) { progress.animateTo(1f, tween(300, easing = FastOutSlowInEasing)) }
+        val close: () -> Unit = {
+            if (!closing) {
+                closing = true
+                scope.launch { progress.animateTo(0f, tween(200, easing = FastOutLinearInEasing)); onDismiss() }
+            }
+        }
+        // Back / outside taps arrive as requests so the sheet can slide away first.
+        LaunchedEffect(closeRequests) { if (closeRequests > 0) close() }
+        val maxHeight = (LocalConfiguration.current.screenHeightDp * maxHeightFraction).dp
+        val shape = RoundedCornerShape(topStart = SheetRadius, topEnd = SheetRadius)
+
+        Box(Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.BottomCenter) {
+            // Dimmed page behind the sheet.
+            Box(
+                Modifier.fillMaxSize()
+                    .graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) * (1f - (drag / 1200f).coerceIn(0f, 1f)) }
+                    .background(Color.Black.copy(alpha = 0.6f))
+                    .scrimClickable { if (dismissOnOutside) close() }
+            )
+            Column(
+                Modifier
+                    .widthIn(max = 560.dp).fillMaxWidth()
+                    .then(if (fixedHeight) Modifier.height(maxHeight) else Modifier.heightIn(max = maxHeight))
+                    .graphicsLayer { translationY = (1f - progress.value) * size.height + drag }
+                    .clip(shape)
+                    .background(cs.surfaceContainerLow)
+                    .scrimClickable { }
+                    .navigationBarsPadding()
+            ) {
+                // Drag handle: pull the sheet down to close it.
+                Box(
+                    Modifier.fillMaxWidth().height(28.dp)
+                        .pointerInput(Unit) {
+                            detectVerticalDragGestures(
+                                onDragEnd = { if (drag > 96.dp.toPx() && dismissOnOutside) close() else scope.launch { animate(drag, 0f) { v, _ -> drag = v } } },
+                                onDragCancel = { drag = 0f }
+                            ) { change, dy -> change.consume(); drag = (drag + dy).coerceAtLeast(0f) }
+                        },
+                    Alignment.Center
+                ) {
+                    Box(Modifier.width(40.dp).height(4.dp).clip(CircleShape).background(cs.onSurfaceVariant.copy(alpha = 0.35f)))
+                }
+                androidx.compose.runtime.CompositionLocalProvider(LocalSheetClose provides close) { content() }
+            }
+        }
+    }
+}
 
 @Composable
 fun FlixDialog(
@@ -76,65 +180,44 @@ fun FlixDialog(
     dismissOnOutside: Boolean = true,
     content: @Composable ColumnScope.() -> Unit = {}
 ) {
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        var shown by remember { mutableStateOf(false) }
-        LaunchedEffect(Unit) { shown = true }
-        val p by animateFloatAsState(
-            if (shown) 1f else 0f, flixSpring(0.72f, 420f), label = "dialogIn"
-        )
-        val shape = RoundedCornerShape(28.dp)
-        val blurred = dialogBackdropBlur()
-        Box(
-            Modifier.fillMaxSize().imePadding().scrimClickable { if (dismissOnOutside) onDismiss() },
-            contentAlignment = Alignment.Center
+    BottomSheetHost(onDismiss, dismissOnOutside) {
+        Column(
+            Modifier.weight(1f, fill = false)
+                .then(if (scroll) Modifier.flixVerticalScroll(rememberScrollState()) else Modifier)
+                .padding(start = 20.dp, end = 20.dp, bottom = if (actions != null) 8.dp else 20.dp)
         ) {
-            Column(
-                Modifier
-                    .padding(horizontal = 20.dp, vertical = 28.dp)
-                    .widthIn(max = 400.dp).fillMaxWidth()
-                    .graphicsLayer {
-                        alpha = p.coerceIn(0f, 1f)
-                        val s = 0.9f + 0.1f * p
-                        scaleX = s; scaleY = s
-                        translationY = (1f - p) * 10.dp.toPx()
-                    }
-                    .clip(shape)
-                    .glass(shape, if (blurred) 0.78f else 1f)
-                    .scrimClickable { }
-            ) {
-                Column(
-                    Modifier.weight(1f, fill = false)
-                        .then(if (scroll) Modifier.verticalScroll(rememberScrollState()) else Modifier)
-                        .then(
-                            if (title != null) Modifier.padding(start = 24.dp, end = 24.dp, top = 24.dp, bottom = if (actions != null) 4.dp else 24.dp)
-                            else Modifier
-                        )
-                ) {
-                    if (title != null) DialogHeader(title, subtitle, leading)
-                    content()
-                }
-                if (actions != null) Row(
-                    Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                    verticalAlignment = Alignment.CenterVertically,
-                    content = actions
-                )
-            }
+            if (title != null) DialogHeader(title, subtitle, leading)
+            content()
         }
+        if (actions != null) Row(
+            Modifier.fillMaxWidth().padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            content = actions
+        )
     }
 }
 
 @Composable
 private fun DialogHeader(title: String, subtitle: String?, leading: (@Composable () -> Unit)?) {
-    Row(Modifier.fillMaxWidth().padding(bottom = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-        if (leading != null) { leading(); Spacer(Modifier.width(16.dp)) }
-        Column(Modifier.weight(1f)) {
-            DialogTitle(title)
-            if (subtitle != null) Text(
-                subtitle, Modifier.padding(top = 10.dp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium
-            )
+    val cs = MaterialTheme.colorScheme
+    if (leading != null) {
+        Row(Modifier.fillMaxWidth().padding(bottom = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+            leading(); Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, color = cs.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                if (subtitle != null) Text(subtitle, Modifier.padding(top = 4.dp), color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+            }
         }
+    } else Column(Modifier.fillMaxWidth().padding(bottom = 18.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            title, color = cs.onSurface, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold
+        )
+        if (subtitle != null) Text(
+            subtitle, Modifier.padding(top = 6.dp), color = cs.onSurfaceVariant, textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.bodyMedium
+        )
     }
 }
 
@@ -165,9 +248,12 @@ fun DialogTitle(text: String, modifier: Modifier = Modifier) {
     )
 }
 
-/** Footer button. One [primary] per dialog; [danger] tints it (or the text) for destructive actions. */
+/**
+ * Footer button. Buttons share the footer width: the [primary] one (accent pill) is a little wider than the grey ones.
+ * [danger] tints it (or its text) for destructive actions; a lone danger button keeps its natural width.
+ */
 @Composable
-fun DialogButton(
+fun RowScope.DialogButton(
     text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
     primary: Boolean = false, danger: Boolean = false, enabled: Boolean = true
 ) {
@@ -176,19 +262,20 @@ fun DialogButton(
     val pressed by src.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) 0.96f else 1f, tween(90), label = "dlgBtn")
     PressHaptic(src, if (primary) Haptic.CLICK else Haptic.TICK)
-    val bg = when { !primary -> cs.onSurface.copy(alpha = 0.07f); danger -> cs.error; else -> cs.primary }
+    val bg = when { !primary -> cs.surfaceContainerHighest; danger -> cs.error; else -> cs.primary }
     val fg = when { primary && danger -> cs.onError; primary -> cs.onPrimary; danger -> cs.error; else -> cs.onSurface }
+    val width = if (danger && !primary) Modifier else Modifier.weight(if (primary) 1.4f else 1f)
     Box(
-        modifier
+        modifier.then(width)
             .graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (enabled) 1f else 0.45f }
-            .heightIn(min = 44.dp)
+            .heightIn(min = 52.dp)
             .clip(RoundedCornerShape(50))
             .background(bg)
             .clickable(interactionSource = src, indication = FocusRing, enabled = enabled, onClick = onClick)
-            .padding(horizontal = if (primary) 22.dp else 14.dp, vertical = 12.dp),
+            .padding(horizontal = 20.dp, vertical = 14.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(text, color = fg, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, maxLines = 1)
+        Text(text, color = fg, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -196,9 +283,9 @@ fun DialogButton(
 @Composable
 fun DialogSection(text: String, modifier: Modifier = Modifier, first: Boolean = false) {
     Text(
-        text, modifier.padding(top = if (first) 0.dp else DialogGap, bottom = 8.dp),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold
+        text, modifier.padding(top = if (first) 0.dp else DialogGap, bottom = 10.dp),
+        color = MaterialTheme.colorScheme.onSurface,
+        style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold
     )
 }
 
@@ -215,8 +302,9 @@ fun DialogLink(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
 }
 
 /**
- * One choice in a list: optional leading icon (or [leadingText], e.g. a flag), title, optional subtitle,
- * and a radio on the right. Selected rows get a faint red wash.
+ * One choice in a list: optional leading icon (or [leadingText], e.g. a flag), title, optional subtitle and a
+ * round check on the right. The chosen row lifts onto the neutral chip tone (no coloured wash, no outline);
+ * the accent only appears in the check itself.
  */
 @Composable
 fun DialogOption(
@@ -224,34 +312,37 @@ fun DialogOption(
     subtitle: String? = null, icon: ImageVector? = null, leadingText: String? = null
 ) {
     val cs = MaterialTheme.colorScheme
+    val bg by animateColorAsState(if (selected) cs.surfaceContainerHigh else Color.Transparent, tween(180), label = "optBg")
     Row(
         modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp))
-            .background(if (selected) cs.primary.copy(alpha = 0.12f) else Color.Transparent)
+            .background(bg)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = FocusRing, onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 12.dp),
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (icon != null) Icon(icon, null, Modifier.size(22.dp), tint = if (selected) cs.primary else cs.onSurfaceVariant)
+        if (icon != null) Icon(icon, null, Modifier.size(22.dp), tint = if (selected) cs.onSurface else cs.onSurfaceVariant)
         else if (leadingText != null) Text(leadingText, style = MaterialTheme.typography.titleMedium)
         Column(Modifier.weight(1f).padding(start = if (icon != null || leadingText != null) 14.dp else 2.dp, end = 12.dp)) {
             Text(
                 title, color = cs.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                style = MaterialTheme.typography.titleSmall, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                style = MaterialTheme.typography.titleSmall, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
             )
             if (subtitle != null) Text(subtitle, color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
-        DialogRadio(selected)
+        SelectCheck(selected)
     }
 }
 
+/** The shared "this one is chosen" marker: a filled accent circle with a check, or a quiet empty ring. */
 @Composable
-private fun DialogRadio(selected: Boolean) {
+fun SelectCheck(selected: Boolean, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
+    val fill by animateColorAsState(if (selected) cs.primary else Color.Transparent, tween(180), label = "checkFill")
+    val ring by animateColorAsState(if (selected) cs.primary else cs.outline.copy(alpha = 0.7f), tween(180), label = "checkRing")
     Box(
-        Modifier.size(20.dp).clip(CircleShape)
-            .border(2.dp, if (selected) cs.primary else cs.outline, CircleShape),
+        modifier.size(22.dp).clip(CircleShape).background(fill).border(1.5.dp, ring, CircleShape),
         Alignment.Center
-    ) { if (selected) Box(Modifier.size(10.dp).clip(CircleShape).background(cs.primary)) }
+    ) { if (selected) Icon(Ti.Check, null, Modifier.size(14.dp), tint = cs.onPrimary) }
 }
 
 /** Search field sized for dialogs. */

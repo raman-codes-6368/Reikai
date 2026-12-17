@@ -686,7 +686,7 @@ private fun ChapterReader(m: Manga, chapter: MChapter, startAtEnd: Boolean, onBa
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         val rtl = mode == ReadingMode.RIGHT_TO_LEFT
                         GlassIconButton(if (rtl) Ti.SkipNext else Ti.SkipPrevious, "Previous chapter", { previous?.let { goTo(it, false) } }, solid = 1f)
-                        if (list.size > 1) Slider(
+                        if (list.size > 1) FlixSlider(
                             current.toFloat(), { jump(it.toInt()) }, Modifier.weight(1f), valueRange = 0f..list.lastIndex.toFloat()
                         ) else Spacer(Modifier.weight(1f))
                         GlassIconButton(if (rtl) Ti.SkipPrevious else Ti.SkipNext, "Next chapter", { next?.let { goTo(it, false) } }, solid = 1f)

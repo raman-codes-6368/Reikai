@@ -74,7 +74,7 @@ internal fun rememberPlayerAbout(ctx: PlayCtx?, data: AppData): PlayerAbout {
                 about = about.copy(episodeTitle = name?.takeIf { it.isNotBlank() })
             }
         }
-        if (about.logo == null && data.tmdbKey.isNotBlank() && !Tmdb.logoKnown(t)) {
+        if (about.logo == null && !Tmdb.logoKnown(t)) {
             about = about.copy(logo = runCatching { Tmdb.logo(data.tmdbKey, t) }.getOrNull())
         }
     }
@@ -98,7 +98,7 @@ internal fun PauseInfoOverlay(ctx: PlayCtx, episode: String?, about: PlayerAbout
         )
     ) {
         Column(Modifier.align(Alignment.CenterStart).padding(horizontal = 48.dp, vertical = 24.dp).widthIn(max = 460.dp)) {
-            Text("You’re watching", color = Color(0xFFB8B8B8), style = MaterialTheme.typography.titleSmall)
+            Text("You’re watching", color = SubtextGray, style = MaterialTheme.typography.titleSmall)
             if (about.logo != null) AsyncImage(
                 about.logo, ctx.title.name, Modifier.padding(top = 10.dp).height(76.dp).widthIn(max = 300.dp),
                 contentScale = ContentScale.Fit, alignment = Alignment.CenterStart
@@ -110,7 +110,7 @@ internal fun PauseInfoOverlay(ctx: PlayCtx, episode: String?, about: PlayerAbout
                 Text(it, Modifier.padding(top = 10.dp), color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             metaLine(ctx, about).takeIf { it.isNotBlank() }?.let {
-                Text(it, Modifier.padding(top = 8.dp), color = Color(0xFFCCCCCC), style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(it, Modifier.padding(top = 8.dp), color = SubtextGray, style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (ctx.title.overview.isNotBlank()) Text(
                 ctx.title.overview, Modifier.padding(top = 12.dp), color = Color(0xFFD6D6D6),

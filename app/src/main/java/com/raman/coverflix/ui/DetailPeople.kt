@@ -80,10 +80,10 @@ fun CreditLine(label: String, people: List<PersonRef>, onPerson: (PersonRef) -> 
 @Composable
 fun PersonAvatar(name: String, photo: String?, size: Dp, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
-    Box(modifier.size(size).clip(CircleShape).background(cs.onSurface.copy(alpha = 0.08f)), Alignment.Center) {
+    Box(modifier.size(size).clip(CircleShape).background(cs.surfaceContainerHighest), Alignment.Center) {
         Text(
             name.split(" ").filter { it.isNotBlank() }.take(2).joinToString("") { it.first().uppercase() },
-            color = cs.onSurface.copy(alpha = 0.8f), fontWeight = FontWeight.Black,
+            color = cs.onSurface, fontWeight = FontWeight.Black,
             style = if (size > 64.dp) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.titleMedium
         )
         if (photo != null) AsyncImage(photo, name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
@@ -114,7 +114,7 @@ fun CharactersSection(characters: List<AnimeCharacter>, onPerson: (PersonRef) ->
             items(characters, key = { it.id }) { ch ->
                 val va = if (english) ch.voiceEn else ch.voiceJa
                 Column(
-                    Modifier.width(210.dp).clip(RoundedCornerShape(18.dp)).background(cs.surfaceContainerHigh)
+                    Modifier.width(210.dp).clip(RoundedCornerShape(18.dp)).background(cs.surfaceContainer)
                         .then(if (va != null) Modifier.clickable { onPerson(va) } else Modifier)
                         .padding(12.dp)
                 ) {
@@ -122,10 +122,10 @@ fun CharactersSection(characters: List<AnimeCharacter>, onPerson: (PersonRef) ->
                         PersonAvatar(ch.name, ch.image, 54.dp)
                         Column(Modifier.padding(start = 10.dp)) {
                             Text(ch.name, maxLines = 2, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                            Text(ch.role, color = cs.primary, maxLines = 1, style = MaterialTheme.typography.labelSmall)
+                            Text(ch.role, color = cs.onSurface, maxLines = 1, style = MaterialTheme.typography.labelSmall)
                         }
                     }
-                    Box(Modifier.padding(vertical = 10.dp).fillMaxWidth().height(1.dp).background(cs.onSurface.copy(alpha = 0.08f)))
+                    Box(Modifier.padding(vertical = 10.dp).fillMaxWidth().height(1.dp).background(cs.surfaceContainerHighest))
                     if (va != null) Row(verticalAlignment = Alignment.CenterVertically) {
                         PersonAvatar(va.name, va.photo, 38.dp)
                         Column(Modifier.padding(start = 10.dp)) {
@@ -179,7 +179,7 @@ fun PersonScreen(ref: PersonRef, data: AppData, onBack: () -> Unit, onOpen: (Tit
             p == null -> Box(Modifier.fillMaxSize().padding(top = topBarHeight), Alignment.Center) {
                 Loading()
             }
-            else -> LazyVerticalGrid(
+            else -> FlixLazyVerticalGrid(
                 columns = GridCells.Fixed(2),
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = topBarHeight + 8.dp, bottom = 48.dp),
                 horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -191,7 +191,7 @@ fun PersonScreen(ref: PersonRef, data: AppData, onBack: () -> Unit, onOpen: (Tit
                         Column(Modifier.padding(start = 16.dp)) {
                             Text(p.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
                             if (p.subtitle.isNotBlank()) Text(
-                                p.subtitle, Modifier.padding(top = 2.dp), color = cs.primary,
+                                p.subtitle, Modifier.padding(top = 2.dp), color = cs.onSurface,
                                 style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold
                             )
                         }
@@ -216,10 +216,10 @@ fun PersonScreen(ref: PersonRef, data: AppData, onBack: () -> Unit, onOpen: (Tit
                     ) {
                         Text(
                             p.bio, maxLines = if (expanded) Int.MAX_VALUE else 5, overflow = TextOverflow.Ellipsis,
-                            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp), color = cs.onSurface.copy(alpha = 0.82f)
+                            style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 22.sp), color = cs.onSurface
                         )
                         if (p.bio.length > 260) Text(
-                            if (expanded) "Show less" else "Read more", Modifier.padding(top = 6.dp), color = cs.primary,
+                            if (expanded) "Show less" else "Read more", Modifier.padding(top = 6.dp), color = cs.onSurface,
                             style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold
                         )
                     }
@@ -236,7 +236,7 @@ fun PersonScreen(ref: PersonRef, data: AppData, onBack: () -> Unit, onOpen: (Tit
                             )
                             if (c.note.isNotBlank()) Text(
                                 c.note, Modifier.fillMaxWidth().padding(top = 2.dp), maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                color = cs.primary, style = MaterialTheme.typography.labelSmall
+                                color = cs.onSurface, style = MaterialTheme.typography.labelSmall
                             )
                         }
                     }

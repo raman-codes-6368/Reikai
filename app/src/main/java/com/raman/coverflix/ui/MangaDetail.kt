@@ -57,6 +57,11 @@ fun MangaDetailScreen(key: String, open: (MangaRoute) -> Unit, onBack: () -> Uni
         }
     }
     LaunchedEffect(key) { if (!m.initialized) refresh() }
+    // Details from the web (AniList, then MyAnimeList, then Kitsu): fills what the source leaves out.
+    var meta by remember(key) { mutableStateOf(com.raman.coverflix.data.MangaMeta.cached(m.title)) }
+    LaunchedEffect(key, m.title) {
+        if (meta == null) meta = com.raman.coverflix.data.MangaMeta.lookup(m.title)
+    }
 
     val visible = m.chapters.filter { c ->
         fun pass(f: Int, v: Boolean) = f == 0 || (f == 1) == v
@@ -95,14 +100,14 @@ fun MangaDetailScreen(key: String, open: (MangaRoute) -> Unit, onBack: () -> Uni
                 GlassIconButton(Ti.ListCheck, "Select all", { selected.clear(); selected.addAll(visible.map { it.url }) }, solid = 1f)
             }
         }
-        LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = FlixDims.screenPad, end = FlixDims.screenPad, bottom = 48.dp)) {
+        FlixLazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = FlixDims.screenPad, end = FlixDims.screenPad, bottom = 48.dp)) {
             item {
                 Row {
-                    MangaCover(m.thumbnail, m.sourceId, m.title, Modifier.size(118.dp, 174.dp))
+                    MangaCover(m.thumbnail ?: meta?.cover, m.sourceId, m.title, Modifier.size(118.dp, 174.dp))
                     Column(Modifier.weight(1f).padding(start = 16.dp)) {
                         Text(m.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black, maxLines = 4, overflow = TextOverflow.Ellipsis)
                         val who = listOfNotNull(m.author, m.artist).distinct().joinToString(" · ")
-                        if (who.isNotBlank()) Text(who, Modifier.padding(top = 4.dp).clickable { open(MangaRoute.Search(m.author ?: who)) }, color = MaterialTheme.colorScheme.primary, maxLines = 2)
+                        if (who.isNotBlank()) Text(who, Modifier.padding(top = 4.dp).clickable { open(MangaRoute.Search(m.author ?: who)) }, color = MaterialTheme.colorScheme.onSurface, maxLines = 2)
                         Text("${m.statusLabel} · ${source?.name ?: "Source not installed"}", Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.mutedText, style = MaterialTheme.typography.bodySmall)
                         Text("${m.chapters.size} chapters · ${m.unread} unread", color = MaterialTheme.colorScheme.mutedText, style = MaterialTheme.typography.bodySmall)
                     }
@@ -119,15 +124,21 @@ fun MangaDetailScreen(key: String, open: (MangaRoute) -> Unit, onBack: () -> Uni
                         }
                     }, Modifier.weight(1f), filled = false)
                 }
-                m.description?.takeIf { it.isNotBlank() }?.let { d ->
+                val shownGenres = m.genres.ifEmpty { meta?.genres.orEmpty() }
+                (m.description?.takeIf { it.isNotBlank() } ?: meta?.description?.takeIf { it.isNotBlank() })?.let { d ->
                     androidx.compose.material3.Text(
                         d, Modifier.padding(top = 14.dp).clickable { expanded = !expanded },
                         maxLines = if (expanded) Int.MAX_VALUE else 3, overflow = TextOverflow.Ellipsis,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium
                     )
                 }
-                if (m.genres.isNotEmpty()) androidx.compose.foundation.lazy.LazyRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(m.genres.distinct()) { g -> FlixChip(g, false, { open(MangaRoute.Search(g)) }) }
+                meta?.let { info ->
+                    Column(Modifier.padding(top = 12.dp).fillMaxWidth().flixCard().padding(14.dp)) {
+                        MangaInfoBody(info.copy(genres = emptyList()), showSynopsis = false)
+                    }
+                }
+                if (shownGenres.isNotEmpty()) androidx.compose.foundation.lazy.LazyRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(shownGenres.distinct()) { g -> FlixChip(g, false, { open(MangaRoute.Search(g)) }) }
                 }
                 Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (m.inLibrary) FlixChip("Categories", false, { categories = true })
@@ -140,7 +151,7 @@ fun MangaDetailScreen(key: String, open: (MangaRoute) -> Unit, onBack: () -> Uni
                         MangaDownloads.enqueue(ctx, key, visible.filter { !it.read }.sortedBy { it.number })
                     }, solid = 1f)
                     Spacer(Modifier.width(8.dp))
-                    GlassIconButton(Ti.Category, "Sort and filter chapters", { options = true }, solid = 1f)
+                    GlassIconButton(Ti.Filter2, "Sort and filter chapters", { options = true }, solid = 1f)
                 }
                 if (loading) Loading()
                 error?.let { Note(it) }

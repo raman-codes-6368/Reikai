@@ -124,7 +124,7 @@ fun CollectionScreen(c: MediaCollection, data: AppData, onBack: () -> Unit, onOp
             GlassIconButton(Ti.ArrowLeft, "Back", onBack, solid = 1f)
             Column(Modifier.padding(start = 14.dp)) {
                 Text(c.title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
-                Text(c.subtitle, color = cs.primary, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                Text(c.subtitle, color = cs.onSurface, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
             }
         }
         if (c.tabs.size > 1) {
@@ -135,7 +135,7 @@ fun CollectionScreen(c: MediaCollection, data: AppData, onBack: () -> Unit, onOp
         when {
             pager.failed -> Note("Nothing to show here right now. Check your connection and try another tab.")
             pager.items.isEmpty() -> Loading()
-            else -> LazyVerticalGrid(
+            else -> FlixLazyVerticalGrid(
                 columns = GridCells.Adaptive(112.dp), state = grid,
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 48.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -174,7 +174,6 @@ fun AnimeScreen(
             refreshing = data.animeRefreshing, onRefresh = { data.refreshAnime() },
             topActions = { solid ->
                 GlassIconButton(Ti.CalendarEvent, "Airing schedule", onSchedule, solid = solid)
-                GlassIconButton(Ti.Download, "Downloads", onDownloads, solid = solid)
                 GlassIconButton(Ti.Search, "Search anime", { searching = true }, solid = solid)
             },
             hero = { h, stretch, off -> HeroPager(hero, h, stretch, off, pager, data, onOpen, preferPoster = true) }

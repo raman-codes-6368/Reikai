@@ -28,8 +28,8 @@ android {
         applicationId = "com.raman.coverflix"
         minSdk = 26
         targetSdk = 37
-        versionCode = 8
-        versionName = "0.1.7"
+        versionCode = 9
+        versionName = "0.1.8"
 
         buildConfigField("String", "ANILIST_CLIENT_ID", "\"${oauthId("ANILIST_CLIENT_ID")}\"")
         buildConfigField("String", "MAL_CLIENT_ID", "\"${oauthId("MAL_CLIENT_ID")}\"")
@@ -97,7 +97,6 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.1")
     implementation("com.google.zxing:core:3.5.3")
     // progressive backdrop blur for the top / bottom bars (falls back to a plain scrim below Android 12)
-    implementation("dev.chrisbanes.haze:haze:1.6.10")
     // okhttp 5.3.2 is what CloudStream's NiceHttp resolves to anyway; declare it so nothing is ambiguous.
     implementation("com.squareup.okhttp3:okhttp:5.3.2")
 
@@ -110,9 +109,9 @@ dependencies {
     runtimeOnly("io.ktor:ktor-http:3.2.3") // used by extractors inside plugins
 
     // ── Torrent streaming for Stremio addons that return infoHash results (Torrentio etc.) ──
-    implementation("org.libtorrent4j:libtorrent4j:2.1.0-31")
-    implementation("org.libtorrent4j:libtorrent4j-android-arm64:2.1.0-31")
-    implementation("org.libtorrent4j:libtorrent4j-android-arm:2.1.0-31")
+    implementation("org.libtorrent4j:libtorrent4j:2.1.0-37")
+    implementation("org.libtorrent4j:libtorrent4j-android-arm64:2.1.0-37")
+    implementation("org.libtorrent4j:libtorrent4j-android-arm:2.1.0-37")
     implementation("org.nanohttpd:nanohttpd:2.3.1")
 
     // ── Nuvio plugin scrapers (JavaScript) run in QuickJS ──

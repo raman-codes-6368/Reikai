@@ -283,7 +283,7 @@ private fun SeasonChip(label: String, sub: String?, selected: Boolean, enabled: 
     val shape = RoundedCornerShape(18.dp)
     Column(
         Modifier.alpha(if (enabled) 1f else 0.38f).clip(shape)
-            .background(if (selected) cs.primary else cs.surfaceContainerHigh.copy(alpha = 0.55f))
+            .background(if (selected) cs.primary else cs.surfaceContainerHigh)
             .border(0.75.dp, if (selected) androidx.compose.ui.graphics.Color.Transparent else CardBorderColor.copy(alpha = 0.08f), shape)
             .then(if (enabled) Modifier.bounceClick(onClick) else Modifier)
             .padding(horizontal = 16.dp, vertical = 8.dp),
@@ -307,13 +307,12 @@ private fun EpisodeRow(ep: AnimeEp, onClick: () -> Unit) {
     val shape = RoundedCornerShape(20.dp)
     Row(
         Modifier.fillMaxWidth().alpha(if (ep.unaired) 0.45f else 1f).clip(shape)
-            .background(cs.surfaceContainerHigh.copy(alpha = 0.48f))
-            .border(0.75.dp, CardBorderColor.copy(alpha = 0.08f), shape)
+            .background(cs.surfaceContainer)
             .bounceClick(Haptic.CLICK, onClick).padding(12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (ep.still != null) {
-            Box(Modifier.width(112.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(cs.onSurface.copy(alpha = 0.08f))) {
+            Box(Modifier.width(112.dp).aspectRatio(16f / 9f).clip(RoundedCornerShape(12.dp)).background(cs.surfaceContainerHighest)) {
                 AsyncImage(ep.still, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
                 Text(
                     "${ep.number}", Modifier.align(Alignment.BottomStart).padding(6.dp)
@@ -323,7 +322,7 @@ private fun EpisodeRow(ep: AnimeEp, onClick: () -> Unit) {
                 )
             }
         } else {
-            Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(cs.onSurface.copy(alpha = 0.08f)), Alignment.Center) {
+            Box(Modifier.size(44.dp).clip(RoundedCornerShape(14.dp)).background(cs.surfaceContainerHighest), Alignment.Center) {
                 Text("${ep.number}", color = cs.onSurface, fontWeight = FontWeight.SemiBold)
             }
         }
@@ -338,7 +337,7 @@ private fun EpisodeRow(ep: AnimeEp, onClick: () -> Unit) {
             ).joinToString(" • ")
             if (sub.isNotEmpty()) Text(sub, color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Box(Modifier.size(38.dp).clip(RoundedCornerShape(50)).background(cs.onSurface.copy(alpha = 0.1f)), Alignment.Center) {
+        Box(Modifier.size(38.dp).clip(RoundedCornerShape(50)).background(cs.surfaceContainerHighest), Alignment.Center) {
             Icon(if (ep.unaired) Ti.Clock else Ti.Play, null, Modifier.size(20.dp), tint = cs.onSurface)
         }
     }

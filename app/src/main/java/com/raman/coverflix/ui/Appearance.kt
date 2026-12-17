@@ -57,32 +57,14 @@ import kotlin.math.roundToInt
 
 private val AccentOptions: List<Color> = ThemePresets.map { it.seed }
 
-/** Full-screen Appearance page: accent colour, cards & content and typography. (Theme mode, Material You and motion settings were removed.) */
+/** Full-screen Appearance page: accent colour, cards & content and typography. (Theme mode, Material You and motion settings were removed; Reikai is always pure-black dark.) */
 @Composable
 fun AppearanceScreen(onBack: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     val context = LocalContext.current
     val ui = FlixUiPrefs
 
-    LazyColumn(
-        Modifier.fillMaxSize().statusBarsPadding(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 48.dp)
-    ) {
-        item {
-            Row(Modifier.padding(start = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier.clip(CircleShape).background(cs.surfaceContainerHigh).bounceClick(onBack).padding(12.dp)
-                ) { Icon(Ti.ArrowLeft, "Back", Modifier.size(22.dp), tint = cs.onSurface) }
-                Column(Modifier.padding(start = 14.dp)) {
-                    Text("Appearance", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black)
-                    Text(
-                        "Layout, accent color, cards and fonts", color = cs.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                }
-            }
-        }
-
+    PageScaffold("Appearance", "Layout, accent color, cards and fonts", onBack) {
         item {
             SettingsCard("Layout") {
                 Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
@@ -92,19 +74,6 @@ fun AppearanceScreen(onBack: () -> Unit) {
                             (FlixLayout.detected?.let { " This device looks like a TV (${it.label})." } ?: "")
                     )
                     LayoutModeChips(Modifier.padding(horizontal = 16.dp))
-                }
-            }
-        }
-
-        item {
-            SettingsCard("Theme") {
-                Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
-                    RowHeader(Ti.Moon, "Dark mode", "Dark: soft graphite. AMOLED: pure black, saves power on OLED screens.")
-                    Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(ThemeChoice.DARK, ThemeChoice.AMOLED).forEach { c ->
-                            FlixChip(if (c == ThemeChoice.DARK) "Dark" else "AMOLED Dark", ui.themeChoice == c, { ui.updateThemeChoice(c) }, Modifier.weight(1f))
-                        }
-                    }
                 }
             }
         }
@@ -158,7 +127,7 @@ fun AppearanceScreen(onBack: () -> Unit) {
                     RowHeader(Ti.Typography, "Font", "Applies to every screen in the app")
                     Column(
                         Modifier.padding(horizontal = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
                         AppFont.entries.forEach { f -> FontOption(f, f == ui.appFont) { ui.updateAppFont(f) } }
                     }
@@ -173,10 +142,7 @@ fun AppearanceScreen(onBack: () -> Unit) {
 private fun SettingsCard(title: String, content: @Composable ColumnScope.() -> Unit) {
     val cs = MaterialTheme.colorScheme
     Column(Modifier.padding(top = 24.dp)) {
-        Text(
-            title.uppercase(), Modifier.padding(start = 8.dp, bottom = 10.dp), color = cs.mutedText,
-            style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp
-        )
+        SectionHeader(title, Modifier.padding(start = 4.dp, bottom = 12.dp))
         Column(Modifier.fillMaxWidth().flixCard(), content = content)
     }
 }
@@ -184,10 +150,7 @@ private fun SettingsCard(title: String, content: @Composable ColumnScope.() -> U
 @Composable
 private fun IconTile(icon: ImageVector) {
     val cs = MaterialTheme.colorScheme
-    Box(
-        Modifier.size(44.dp).clip(RoundedCornerShape(16.dp)).background(cs.primary.copy(alpha = 0.12f)),
-        contentAlignment = Alignment.Center
-    ) { Icon(icon, null, Modifier.size(22.dp), tint = cs.primary) }
+    Box(Modifier.size(28.dp), contentAlignment = Alignment.Center) { Icon(icon, null, Modifier.size(24.dp), tint = cs.onSurface) }
 }
 
 @Composable
@@ -196,8 +159,7 @@ private fun RowHeader(icon: ImageVector, title: String, subtitle: String) {
     Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
         IconTile(icon)
         Column(Modifier.padding(start = 16.dp).weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text(subtitle, color = cs.mutedText, style = MaterialTheme.typography.bodySmall)
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Normal)
         }
     }
 }
@@ -213,20 +175,19 @@ private fun ToggleRow(icon: ImageVector, title: String, subtitle: String, checke
     ) {
         IconTile(icon)
         Column(Modifier.padding(horizontal = 16.dp).weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text(subtitle, color = MaterialTheme.colorScheme.mutedText, style = MaterialTheme.typography.bodySmall)
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Normal)
         }
-        Switch(checked = checked, onCheckedChange = { onChange(it) })
+        FlixToggle(checked, onChange)
     }
 }
 
 @Composable
 private fun AccentGrid(selected: Color, onPick: (Color) -> Unit, modifier: Modifier = Modifier) {
     Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        AccentOptions.chunked(6).forEach { rowColors ->
+        AccentOptions.chunked(4).forEach { rowColors ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 rowColors.forEach { c -> Swatch(c, c.toArgb() == selected.toArgb()) { onPick(c) } }
-                repeat(6 - rowColors.size) { Spacer(Modifier.size(40.dp)) }
+                repeat(4 - rowColors.size) { Spacer(Modifier.size(48.dp)) }
             }
         }
     }
@@ -238,7 +199,7 @@ private fun Swatch(color: Color, selected: Boolean, onClick: () -> Unit) {
     val haptic = LocalHapticFeedback.current
     val scale by animateFloatAsState(if (selected) 1f else 0.88f, FlixMotion.tweenFor(180), label = "swatch")
     Box(
-        Modifier.size(40.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(CircleShape).background(color)
+        Modifier.size(48.dp).graphicsLayer { scaleX = scale; scaleY = scale }.clip(CircleShape).background(color)
             .then(if (selected) Modifier.border(3.dp, cs.onSurface, CircleShape) else Modifier)
             .clickable { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onClick() },
         contentAlignment = Alignment.Center
@@ -261,7 +222,7 @@ private fun CustomHueSlider(modifier: Modifier = Modifier) {
             )
             Box(Modifier.size(22.dp).clip(CircleShape).background(accentFromHue(hue)))
         }
-        Slider(
+        FlixSlider(
             value = hue,
             onValueChange = { hue = it; FlixUiPrefs.setAccent(accentFromHue(it)) },
             valueRange = 0f..360f
@@ -272,22 +233,21 @@ private fun CustomHueSlider(modifier: Modifier = Modifier) {
 @Composable
 private fun FontOption(font: AppFont, selected: Boolean, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    val bg by animateColorAsState(if (selected) cs.primary.copy(alpha = 0.12f) else cs.surfaceContainerHigh.copy(alpha = 0.6f), FlixMotion.tweenFor(200), label = "fontBg")
+    val bg by animateColorAsState(if (selected) cs.surfaceContainerHigh else Color.Transparent, FlixMotion.tweenFor(180), label = "fontBg")
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(bg)
-            .border(0.75.dp, if (selected) cs.primary.copy(alpha = 0.5f) else Color.White.copy(alpha = 0.08f), RoundedCornerShape(20.dp))
-            .clickable(onClick = onClick).padding(14.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(bg)
+            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(
-            "Aa", Modifier.width(52.dp), fontFamily = font.family, fontSize = 26.sp,
+            "Aa", Modifier.width(48.dp), fontFamily = font.family, fontSize = 24.sp,
             fontWeight = FontWeight.SemiBold, color = cs.onSurface
         )
-        Column(Modifier.weight(1f)) {
-            Text(font.label, fontFamily = font.family, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
-            Text(font.tagline, fontFamily = font.family, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-        }
-        if (selected) Icon(Ti.Check, null, Modifier.size(22.dp), tint = cs.primary)
+        Text(
+            font.label, Modifier.weight(1f), fontFamily = font.family,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, color = cs.onSurface
+        )
+        SelectCheck(selected)
     }
 }
 
@@ -312,16 +272,16 @@ private fun TextScaleRow() {
                 ) {
                     Icon(Ti.Refresh, null, Modifier.size(14.dp), tint = cs.primary)
                     Spacer(Modifier.width(4.dp))
-                    Text("Reset", style = MaterialTheme.typography.labelMedium, color = cs.primary, fontWeight = FontWeight.SemiBold)
+                    Text("Reset", style = MaterialTheme.typography.labelMedium, color = cs.onSurface, fontWeight = FontWeight.SemiBold)
                 }
             }
             Text(
                 "${(scale * 100).roundToInt()}%",
                 Modifier.clip(CircleShape).background(cs.primary.copy(alpha = 0.16f)).padding(horizontal = 12.dp, vertical = 4.dp),
-                style = MaterialTheme.typography.labelMedium, color = cs.primary, fontWeight = FontWeight.SemiBold
+                style = MaterialTheme.typography.labelMedium, color = cs.onSurface, fontWeight = FontWeight.SemiBold
             )
         }
-        Slider(
+        FlixSlider(
             value = scale, onValueChange = { scale = it },
             onValueChangeFinished = { FlixUiPrefs.updateFontScale(scale) },
             valueRange = 0.8f..1.3f

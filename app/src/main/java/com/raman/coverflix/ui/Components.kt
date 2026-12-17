@@ -2,6 +2,8 @@
 
 package com.raman.coverflix.ui
 
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.animation.core.Animatable
@@ -173,7 +175,7 @@ fun StatusPill(status: String, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
     val dot = when (status) {
         "Ongoing" -> cs.primary
-        "Completed", "Released" -> cs.secondary
+        "Completed", "Released" -> cs.primary
         "Upcoming" -> cs.tertiary
         else -> cs.error
     }
@@ -243,6 +245,9 @@ fun CardRatingChip(t: Title, modifier: Modifier = Modifier) {
     }
 }
 
+/** "Anime", "Movie"… for a card; manga cards (carried as anime titles) say their format instead. */
+fun titleLabel(t: Title): String = if (t.src == com.raman.coverflix.data.MANGA_SRC) t.extra.ifBlank { "Manga" } else kindLabel(t.kind)
+
 /** Portrait card: 2:3 poster, subtle NEW tag, small rating chip, up to two title lines, muted year • type. */
 @Composable
 fun PosterCard(
@@ -281,15 +286,10 @@ fun PosterCard(
                 )
             }
         }
-        Text(
-            t.name, Modifier.padding(top = FlixDims.small, start = 2.dp), maxLines = 2, minLines = 2,
-            overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
-            color = cs.onSurface.copy(alpha = 0.96f)
-        )
-        val sub = listOf(t.year, kindLabel(t.kind)).filter { it.isNotBlank() }.joinToString(" • ")
-        Text(
-            sub, Modifier.padding(start = 2.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
-            color = cs.mutedText, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Light
+        val sub = listOf(t.year, titleLabel(t)).filter { it.isNotBlank() }.joinToString(" • ")
+        CardCaption(
+            t.name, sub, MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+            MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Light), Modifier.padding(top = FlixDims.small, start = 2.dp)
         )
     }
 }
@@ -334,9 +334,9 @@ fun LandscapeCard(
             )
             val sub = caption ?: listOf(
                 if (t.isUpcoming && t.released.isNotBlank()) t.released else t.year,
-                kindLabel(t.kind)
+                titleLabel(t)
             ).filter { it.isNotBlank() }.joinToString("  •  ")
-            Text(sub, color = Color.White.copy(alpha = 0.75f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
+            Text(sub, color = cs.mutedText, fontWeight = FontWeight.Light, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelSmall)
         }
         if (progress != null) {
             Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(3.dp).background(Color.White.copy(alpha = 0.28f))) {
@@ -370,7 +370,7 @@ fun RankCard(rank: Int, t: Title, onClick: () -> Unit, saved: Boolean = false, o
 fun SubtleTag(text: String, modifier: Modifier = Modifier) {
     Text(
         text, modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.38f)).padding(horizontal = 7.dp, vertical = 2.dp),
-        color = Color.White.copy(alpha = 0.9f),
+        color = Color.White,
         style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp, letterSpacing = 0.8.sp), fontWeight = FontWeight.SemiBold
     )
 }
@@ -485,7 +485,7 @@ fun BouncyButton(
         modifier
             .graphicsLayer { scaleX = scale; scaleY = scale }
             .clip(RoundedCornerShape(corner.dp))
-            .then(if (filled) Modifier.background(cs.primary) else Modifier.glass(RoundedCornerShape(corner.dp)))
+            .then(if (filled) Modifier.background(cs.primary) else Modifier.background(cs.surfaceContainerHighest))
             .clickable(interactionSource = src, indication = FocusRing, onClick = onClick)
             .padding(horizontal = 22.dp, vertical = vPad),
         verticalAlignment = Alignment.CenterVertically,
@@ -506,9 +506,8 @@ fun FlixChip(text: String, selected: Boolean, onClick: () -> Unit, modifier: Mod
     val pressed by src.collectIsPressedAsState()
     val scale by animateFloatAsState(if (pressed) 0.94f else 1f, flixSpring(0.5f, 600f), label = "chipScale")
     PressHaptic(src, Haptic.TICK)
-    val bg by animateColorAsState(if (selected) cs.primary else cs.surfaceContainerHigh.copy(alpha = 0.55f), FlixMotion.tweenFor(200), label = "chipBg")
-    val fg by animateColorAsState(if (selected) cs.onPrimary else cs.onSurfaceVariant, FlixMotion.tweenFor(200), label = "chipFg")
-    val rim by animateColorAsState(if (selected) Color.Transparent else Color.White.copy(alpha = 0.08f), FlixMotion.tweenFor(200), label = "chipRim")
+    val bg by animateColorAsState(if (selected) cs.primary else cs.surfaceContainerHigh, FlixMotion.tweenFor(200), label = "chipBg")
+    val fg by animateColorAsState(if (selected) cs.onPrimary else cs.onSurface, FlixMotion.tweenFor(200), label = "chipFg")
     val shape = RoundedCornerShape(50)
     Box(
         modifier
@@ -516,7 +515,6 @@ fun FlixChip(text: String, selected: Boolean, onClick: () -> Unit, modifier: Mod
             .heightIn(min = FlixDims.chipHeight)
             .clip(shape)
             .background(bg)
-            .border(0.75.dp, rim, shape)
             .clickable(interactionSource = src, indication = FocusRing, onClick = onClick)
             .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center
@@ -549,14 +547,14 @@ fun SectionHeader(title: String, modifier: Modifier = Modifier) {
         Box(Modifier.width(FlixDims.accentBarWidth).height(FlixDims.accentBarHeight).clip(RoundedCornerShape(50)).background(cs.primary.copy(alpha = 0.75f)))
         Spacer(Modifier.width(10.dp))
         Text(
-            title, color = cs.onSurface.copy(alpha = 0.97f), style = MaterialTheme.typography.titleMedium,
+            title, color = cs.onSurface, style = MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
         )
     }
 }
 
 /**
- * Round button that floats over artwork. [solid] (0..1) cross-fades it from dark glass + white icon to a
+ * Round button that floats over artwork. [solid] (0..1) cross-fades it from a dark glass + white icon to a
  * normal tonal surface, so it stays readable once the page scrolls under a solid top bar.
  */
 /** Size of [GlassIconButton]s. The compact top bar provides a smaller one; everywhere else the default 44dp applies. */
@@ -619,7 +617,7 @@ fun TabHeader(
         }
         Column(Modifier.weight(1f).padding(start = 14.dp)) {
             Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
-            Text(subtitle, color = cs.primary, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, color = cs.onSurface, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
         }
         action()
     }

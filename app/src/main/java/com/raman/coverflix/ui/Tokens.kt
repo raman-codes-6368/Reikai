@@ -30,6 +30,9 @@ object FlixDims {
     val accentBarHeight = 18.dp
 
     val navHeight = 64.dp
+    /** Floating glass bar: its height, and the gap between it and the screen's bottom edge (above the system bar). */
+    val navFloatHeight = 66.dp
+    val navFloatGap = 12.dp
 
     // TV screens are short (~540 dp tall): keep the hero under the fold so the first row peeks in.
     val heroMin get() = if (FlixLayout.isTv) 300.dp else 480.dp

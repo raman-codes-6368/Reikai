@@ -2,6 +2,10 @@
 
 package com.raman.coverflix.ui
 
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -131,21 +135,25 @@ fun HeroFeed(
     }
     val pullVisible by remember { derivedStateOf { stretch.stretchPx > 8f } }
 
+    val topGlass = rememberTopBackdrop()
+    val haze = remember { HazeState() }
     Box(Modifier.fillMaxSize()) {
         val spinnerShown = refreshing || pullVisible
         FlixLazyColumn(
-            Modifier.fillMaxSize().nestedScroll(stretch.nestedScrollConnection),
+            Modifier.fillMaxSize().recordTopBackdrop(topGlass).hazeSource(haze).nestedScroll(stretch.nestedScrollConnection),
             state = listState, contentPadding = PaddingValues(bottom = (if (FlixLayout.isTv) 56.dp else 96.dp) + LocalMiniInset.current)
         ) {
             item(key = "hero") { hero(heroHeight, stretch, scrollOffset) }
             content()
         }
 
-        ProgressiveBlurEdge(top = true, height = 100.dp, modifier = Modifier.align(Alignment.TopCenter), alpha = { barProgress })
-        FlixTopBar(
-            title, barProgress, Modifier.align(Alignment.TopCenter),
-            scrollPx = { if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else Int.MAX_VALUE / 2 }
-        ) { topActions(barProgress) }
+        TopBlur(haze, androidx.compose.foundation.layout.WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 68.dp, Modifier.align(Alignment.TopCenter), alpha = { barProgress })
+        androidx.compose.runtime.CompositionLocalProvider(LocalTopBackdrop provides topGlass) {
+            FlixTopBar(
+                title, barProgress, Modifier.align(Alignment.TopCenter),
+                scrollPx = { if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else Int.MAX_VALUE / 2 }
+            ) { topActions(barProgress) }
+        }
 
         // Appears as you overpull (grows with the stretch) and spins while the feed refreshes.
         if (spinnerShown) {
@@ -156,9 +164,11 @@ fun HeroFeed(
                         scaleX = s; scaleY = s
                         alpha = if (refreshing) 1f else (stretch.stretchPx / refreshPx).coerceIn(0f, 1f)
                     }
-                    .clip(androidx.compose.foundation.shape.CircleShape)
-                    .background(cs.surfaceContainerHigh.copy(alpha = 0.45f))
-                    .border(0.75.dp, Color.White.copy(alpha = 0.10f), androidx.compose.foundation.shape.CircleShape),
+                    .then(
+                        if (glassNavSupported()) Modifier.topGlass(topGlass, androidx.compose.foundation.shape.CircleShape)
+                        else Modifier.clip(androidx.compose.foundation.shape.CircleShape).background(cs.surfaceContainerHigh.copy(alpha = 0.45f))
+                    )
+                    .border(0.75.dp, Color.White.copy(alpha = 0.14f), androidx.compose.foundation.shape.CircleShape),
                 Alignment.Center
             ) {
                 FlixSpinner(
@@ -178,12 +188,14 @@ fun HomeScreen(
     val scope = rememberCoroutineScope()
     var searching by remember { mutableStateOf(false) }
     BackHandler(enabled = searching) { searching = false }
-    LaunchedEffect(data.tmdbKey, data.addons.size) { data.loadHome() }
+    LaunchedEffect(data.tmdbKey, data.addons.size, data.feedVersion) { data.loadHome() }
     val hero = data.heroItems
     val continuingMovies = continueItems(data, ContinueScope.MOVIES)
     val continuingSeries = continueItems(data, ContinueScope.SERIES)
     val pager = rememberPagerState(pageCount = { hero.size })
-    val visible = data.rowOrder.filter { data.rowStyles[it] != RowStyle.HERO && data.rows[it]?.isNotEmpty() == true }
+    // Catalogues: the viewer can hide and reorder rows (Settings → Home feed).
+    val visible = data.feedOrdered("m", data.rowOrder.filter { data.rowStyles[it] != RowStyle.HERO && data.rows[it]?.isNotEmpty() == true })
+        .filter { data.feedShows("m", it) }
 
     Box(Modifier.fillMaxSize()) {
     HeroFeed(
@@ -194,9 +206,9 @@ fun HomeScreen(
         },
         hero = { h, stretch, off -> HeroPager(hero, h, stretch, off, pager, data, onOpen) }
     ) {
-        if (continuingMovies.isNotEmpty()) item(key = "continue-movies") { ContinueRow(continuingMovies, data, ContinueScope.MOVIES, onResume) }
-        if (continuingSeries.isNotEmpty()) item(key = "continue-series") { ContinueRow(continuingSeries, data, ContinueScope.SERIES, onResume) }
-        if (data.languageCollections.isNotEmpty()) item(key = "langChips") {
+        if (continuingMovies.isNotEmpty() && data.feedShows("m", "@continue")) item(key = "continue-movies") { ContinueRow(continuingMovies, data, ContinueScope.MOVIES, onResume) }
+        if (continuingSeries.isNotEmpty() && data.feedShows("m", "@continue")) item(key = "continue-series") { ContinueRow(continuingSeries, data, ContinueScope.SERIES, onResume) }
+        if (data.languageCollections.isNotEmpty() && data.feedShows("m", "@languages")) item(key = "langChips") {
             val langs = data.languageCollections
             BrowseChips("Browse by language", langs.map { it.title }) { onCollection(langs[it]) }
         }
@@ -206,11 +218,11 @@ fun HomeScreen(
                     name, data.rows[name].orEmpty(), onOpen,
                     style = data.rowStyles[name] ?: RowStyle.POSTER,
                     isSaved = { data.isWatched(it) },
-                    onToggle = { data.toggleWatch(it) },
+                    onToggle = { data.listTarget = it },
                     onSeeAll = data.rowMore[name]?.let { c -> { onCollection(c) } }
                 )
             }
-            if (index == 5 && data.genreCollections.isNotEmpty()) item(key = "genreChips") {
+            if (index == minOf(5, visible.lastIndex) && data.genreCollections.isNotEmpty() && data.feedShows("m", "@genres")) item(key = "genreChips") {
                 val gs = data.genreCollections
                 BrowseChips("Browse by genre", gs.map { it.title }) { onCollection(gs[it]) }
             }
@@ -349,11 +361,10 @@ fun FlixTopBar(
     androidx.compose.runtime.CompositionLocalProvider(LocalGlassButtonSize provides 42.dp) {
         Row(
             modifier.fillMaxWidth()
-                // Scrolls away with the list (and fades as it leaves); comes straight back when you return to the top.
+                // Pinned: the page scrolls underneath, frosted by the TopBlur behind this row.
                 .graphicsLayer {
-                    val s = scrollPx().coerceAtLeast(0).toFloat()
-                    translationY = -s - (1f - enter.value) * 14.dp.toPx()
-                    alpha = (1f - s / size.height.coerceAtLeast(1f)).coerceIn(0f, 1f) * enter.value
+                    translationY = -(1f - enter.value) * 14.dp.toPx()
+                    alpha = enter.value
                 }
                 .statusBarsPadding()
                 .padding(start = 18.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
@@ -384,7 +395,11 @@ fun FlixTopBar(
                     scaleX = s; scaleY = s; alpha = actionsPop.value.coerceIn(0f, 1f)
                 },
                 horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically
-            ) { actions(); if (leading == null) LocalProfileButton.current?.invoke() }
+            ) {
+                val glass = LocalTopBackdrop.current
+                if (glass != null && glassNavSupported()) GlassPill(glass) { actions(); if (leading == null) LocalProfileButton.current?.invoke() }
+                else { actions(); if (leading == null) LocalProfileButton.current?.invoke() }
+            }
         }
     }
 }

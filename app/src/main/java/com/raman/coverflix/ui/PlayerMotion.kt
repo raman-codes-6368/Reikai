@@ -14,6 +14,8 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -61,6 +63,9 @@ internal object PlayerMotion {
     val controlsExit get() = fadeOut(tween(120, easing = LinearEasing))
     val panelEnter get() = slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { it }
     val panelExit get() = slideOutHorizontally(tween(210, easing = FastOutLinearInEasing)) { it }
+    /** Pills in the top toast lane: drop in from just above with a light spring, leave upwards. */
+    val toastEnter get() = fadeIn(tween(140)) + slideInVertically(spring(0.85f, 500f)) { -it / 2 } + scaleIn(spring(0.85f, 500f), initialScale = 0.92f)
+    val toastExit get() = fadeOut(tween(120)) + slideOutVertically(tween(140)) { -it / 3 }
     fun popIn(from: Float = 0.86f) = scaleIn(spring(0.7f, 600f), initialScale = from) + fadeIn(tween(100))
     fun popOut(to: Float = 0.9f) = scaleOut(spring(1f, 1200f), targetScale = to) + fadeOut(tween(120))
 }
@@ -86,7 +91,7 @@ internal fun SeekRipple(forward: Boolean, seconds: Int, token: Int, modifier: Mo
         }
         Row(
             Modifier.graphicsLayer { scaleX = press.value; scaleY = press.value }
-                .clip(CircleShape).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 18.dp, vertical = 10.dp),
+                .plGlass().padding(horizontal = 18.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy((-6).dp)) {
@@ -140,7 +145,7 @@ internal fun LevelIndicator(
             Column(
                 Modifier.align(if (onRight) Alignment.CenterEnd else Alignment.CenterStart)
                     .padding(horizontal = 28.dp).width(44.dp)
-                    .clip(pill).background(LevelScrim).border(0.75.dp, Color.White.copy(alpha = 0.12f), pill)
+                    .plGlass(pill)
                     .padding(vertical = 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -149,7 +154,7 @@ internal fun LevelIndicator(
                     "$percent", color = tint, fontSize = 12.sp, fontWeight = FontWeight.SemiBold,
                     style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
                 )
-                Box(Modifier.width(6.dp).height(140.dp).clip(pill).background(Color.White.copy(alpha = 0.2f))) {
+                Box(Modifier.width(6.dp).height(110.dp).clip(pill).background(Color.White.copy(alpha = 0.2f))) {
                     Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(animated.coerceIn(0f, 1f)).clip(pill).background(accent))
                     if (boost > 0.001f) Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().fillMaxHeight(boost).clip(pill).background(LevelBoost))
                 }

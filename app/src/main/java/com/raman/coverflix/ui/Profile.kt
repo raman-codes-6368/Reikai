@@ -2,6 +2,8 @@
 
 package com.raman.coverflix.ui
 
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.asImageBitmap
@@ -147,6 +149,8 @@ fun ProfileScreen(
         when {
             p == null || p == "settings" -> SettingsPage(data, onAppearance, null, settingsState) { ProfileNav.page = it }
             p == "appearance" -> AppearanceScreen(back)
+            p == "navigation" -> NavigationSettingsPage(data, back)
+            p == "feed" -> FeedSettingsPage(data, back)
             p == "accounts" -> AccountsPage(data, back)
             p == "sources" -> SourcesPage(data, back) { ProfileNav.page = it }
             p == "streaming" -> StreamingPage(data, back)
@@ -204,7 +208,12 @@ private fun SettingsPage(
                     SettingItem(
                         Ti.Palette, "Appearance", "Accent color, cards and fonts",
                         value = null
-                    ) { onPage("appearance") }
+                    ) { onPage("appearance") },
+                    SettingItem(
+                        Ti.PanelBottom, "Navigation bar", "Stacked or floating glass, tabs and order",
+                        value = if (data.navStyle == "floating") "Floating" else "Stacked"
+                    ) { onPage("navigation") },
+                    SettingItem(Ti.LayoutList, "Home feed", "Choose and order your catalogues") { onPage("feed") }
                 ),
                 top = 24.dp, horizontal = 0.dp
             )
@@ -309,8 +318,10 @@ private fun ProfileHome(
             else ((ls.firstVisibleItemScrollOffset - barStartPx) / (barStartPx * 1.2f)).coerceIn(0f, 1f)
         }
     }
+    val topGlass = rememberTopBackdrop()
+    val haze = remember { HazeState() }
     Box(Modifier.fillMaxSize()) {
-        FlixLazyColumn(Modifier.fillMaxSize(), state = ls, contentPadding = PaddingValues(bottom = 96.dp)) {
+        FlixLazyColumn(Modifier.fillMaxSize().recordTopBackdrop(topGlass).hazeSource(haze), state = ls, contentPadding = PaddingValues(bottom = 96.dp)) {
             item {
                 val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
                 val bannerH = topInset + 150.dp
@@ -421,9 +432,9 @@ private fun ProfileHome(
                 }
             }
         }
-        ProgressiveBlurEdge(top = true, height = 100.dp, modifier = Modifier.align(Alignment.TopCenter), alpha = { barProgress })
+        TopBlur(haze, androidx.compose.foundation.layout.WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 68.dp, Modifier.align(Alignment.TopCenter), alpha = { barProgress })
         // Pinned top bar (back + title).
-        FlixTopBar(
+        androidx.compose.runtime.CompositionLocalProvider(LocalTopBackdrop provides topGlass) { FlixTopBar(
             "Profile", barProgress, Modifier.align(Alignment.TopCenter),
             scrollPx = { if (ls.firstVisibleItemIndex == 0) ls.firstVisibleItemScrollOffset else Int.MAX_VALUE / 2 },
             leading = if (onBack != null) ({ GlassIconButton(Ti.ArrowLeft, "Back", onBack, solid = barProgress) }) else null
@@ -431,7 +442,7 @@ private fun ProfileHome(
             // The one place to edit the profile, with the profile switcher beside it.
             if (data.profiles.size > 1) GlassIconButton(Ti.User, "Switch profile", onSwitchProfile, solid = barProgress)
             GlassIconButton(Ti.Pencil, "Edit profile", { editing = me }, solid = barProgress)
-        }
+        } }
     }
 
     editing?.let { ProfileEditorDialog(data, it, onDismiss = { editing = null }) }
@@ -450,14 +461,16 @@ internal fun PageScaffold(
     val root = onBack == null
     val listState = state ?: rememberLazyListState()
     val barSpace = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 58.dp
+    val topGlass = rememberTopBackdrop()
+    val haze = remember { HazeState() }
     Box(Modifier.fillMaxSize()) {
     FlixLazyColumn(
-        if (root) Modifier.fillMaxSize() else Modifier.fillMaxSize().statusBarsPadding(),
+        (if (!tv) Modifier.fillMaxSize().recordTopBackdrop(topGlass).hazeSource(haze) else if (root) Modifier.fillMaxSize() else Modifier.fillMaxSize().statusBarsPadding()),
         state = listState,
-        contentPadding = PaddingValues(start = side, end = side, top = if (root) barSpace + 4.dp else if (tv) 28.dp else 12.dp, bottom = if (tv) 48.dp else 140.dp),
+        contentPadding = PaddingValues(start = side, end = side, top = if (root || !tv) barSpace + 4.dp else 28.dp, bottom = if (tv) 48.dp else 140.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        if (onBack != null) item {
+        if (onBack != null && tv) item {
             Row(Modifier.padding(bottom = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (onBack != null) GlassIconButton(Ti.ArrowLeft, "Back", onBack, solid = 1f)
                 Column(Modifier.padding(start = if (onBack != null) 14.dp else 4.dp)) {
@@ -467,12 +480,26 @@ internal fun PageScaffold(
         }
         content()
     }
+    if (!root && !tv) {
+        TopBlur(haze, barSpace + 14.dp, Modifier.align(Alignment.TopCenter))
+        androidx.compose.runtime.CompositionLocalProvider(LocalTopBackdrop provides topGlass) {
+            Row(
+                Modifier.align(Alignment.TopStart).fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                GlassIconButton(Ti.ArrowLeft, "Back", onBack!!)
+                Text(title, Modifier.padding(start = 14.dp), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
     // The root of the Settings tab gets the shared tab top bar, hiding on scroll like the other tabs.
     if (root) {
-        ProgressiveBlurEdge(top = true, height = 100.dp, modifier = Modifier.align(Alignment.TopCenter), alpha = {
+        TopBlur(haze, androidx.compose.foundation.layout.WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 68.dp, Modifier.align(Alignment.TopCenter), alpha = {
             if (listState.firstVisibleItemIndex > 0) 1f else (listState.firstVisibleItemScrollOffset / 120f).coerceIn(0f, 1f)
         })
-        FlixTopBar(title, 1f, scrollPx = { if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else Int.MAX_VALUE / 2 })
+        androidx.compose.runtime.CompositionLocalProvider(LocalTopBackdrop provides topGlass) {
+            FlixTopBar(title, 1f, scrollPx = { if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else Int.MAX_VALUE / 2 })
+        }
     }
     }
 }
@@ -796,11 +823,10 @@ private fun PlaybackSettings(data: AppData) {
             data.autoTorrents
         ) { data.updateAutoTorrents(it) }
         Text("Preferred quality", Modifier.padding(top = 10.dp), fontWeight = FontWeight.Bold)
-        FlowRow(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(0 to "Best available", 2160 to "4K", 1080 to "1080p", 720 to "720p", 480 to "480p").forEach { (q, label) ->
-                FlixChip(label, data.preferredQuality == q, { data.updatePreferredQuality(q) })
-            }
-        }
+        ChoiceField(
+            "Preferred quality", listOf(0 to "Best available", 2160 to "4K", 1080 to "1080p", 720 to "720p", 480 to "480p"),
+            data.preferredQuality, Modifier.padding(top = 8.dp)
+        ) { data.updatePreferredQuality(it) }
         Row(Modifier.padding(top = 14.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Stream cache", fontWeight = FontWeight.Bold)
@@ -884,6 +910,8 @@ private fun PlayerSettingsPage(onBack: () -> Unit) {
         item {
             Column(Modifier.fillMaxWidth().flixCard().padding(horizontal = 16.dp, vertical = 10.dp)) {
                 SwitchRow("Autoplay next episode", "Start the next one when an episode ends.", p.autoNext) { p.updateAutoNext(it) }
+                SwitchRow("Auto-skip intros and outros", "Skip by itself 3 seconds after the skip button appears.", p.autoSkip) { p.updateAutoSkip(it) }
+                SwitchRow("Skip filler episodes", "Pass over anime filler when moving on to the next episode.", p.autoSkipFiller) { p.updateAutoSkipFiller(it) }
                 SwitchRow("Details while paused", "Show the You’re watching card after a few seconds.", p.pauseInfo) { p.updatePauseInfo(it) }
                 SwitchRow("Picture in picture", "Shrink the video into a floating window when you leave the app.", p.autoPip) { p.updateAutoPip(it) }
                 ChoiceRow("Hide controls after", listOf(2000 to "2s", 3500 to "3.5s", 5000 to "5s", 8000 to "8s"), p.hideAfterMs) { p.updateHideAfter(it) }
@@ -909,6 +937,9 @@ private fun PlayerSettingsPage(onBack: () -> Unit) {
                 PlayerButton.entries.forEach { b ->
                     SwitchRow(b.label, "Show this button in the player.", p.shows(b)) { p.setShown(b, it) }
                 }
+                TitlePart.entries.forEach { t ->
+                    SwitchRow(t.label, "Show this under the video title.", p.showsTitle(t)) { p.toggleTitle(t) }
+                }
             }
         }
     }
@@ -917,9 +948,7 @@ private fun PlayerSettingsPage(onBack: () -> Unit) {
 @Composable
 private fun <T> ChoiceRow(title: String, choices: List<Pair<T, String>>, selected: T, onPick: (T) -> Unit) {
     Text(title, Modifier.padding(top = 10.dp), fontWeight = FontWeight.Bold)
-    FlowRow(Modifier.padding(top = 8.dp, bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        choices.forEach { (value, label) -> FlixChip(label, selected == value, { onPick(value) }) }
-    }
+    ChoiceField(title, choices, selected, Modifier.padding(top = 8.dp, bottom = 4.dp), onPick)
 }
 
 @Composable
@@ -1815,7 +1844,7 @@ internal fun ProfileEditorDialog(
                 when (tab) {
                     null -> {}
                     EditTab.AVATAR -> {
-                        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth().bleedHorizontally(24.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 24.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             FlixChip("Emoji", !characters, { characters = false })
                             FlixChip("Anime characters", characters, { characters = true })
                             FlixChip("Upload photo", false, pickAvatar)
@@ -2090,7 +2119,7 @@ fun WhoIsWatching(data: AppData, onDone: () -> Unit) {
                     Modifier.width(96.dp).bounceClick { creating = true }, horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Box(Modifier.size(96.dp).clip(RoundedCornerShape(34)).background(cs.surfaceContainerHighest), Alignment.Center) {
-                        Icon(Ti.Plus, "Add profile", Modifier.size(36.dp), tint = cs.onSurfaceVariant)
+                        Icon(Ti.Plus, "Add profile", Modifier.size(24.dp), tint = cs.onSurfaceVariant)
                     }
                     Text(
                         "Add profile", Modifier.padding(top = 10.dp), color = cs.onSurfaceVariant,

@@ -1,5 +1,7 @@
 package com.raman.coverflix.ui
 
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -167,9 +169,11 @@ fun PersonScreen(ref: PersonRef, data: AppData, onBack: () -> Unit, onOpen: (Tit
     val topInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val topBarHeight = topInset + 56.dp
 
+    val topGlass = rememberTopBackdrop()
+    val haze = remember { HazeState() }
     Box(Modifier.fillMaxSize().background(cs.background)) {
         val p = page
-        when {
+        Box(Modifier.fillMaxSize().recordTopBackdrop(topGlass).hazeSource(haze)) { when {
             needsKey -> Box(Modifier.fillMaxSize().padding(top = topBarHeight), Alignment.Center) {
                 Note("Add a free TMDB API key in the app to open cast and crew pages.")
             }
@@ -247,8 +251,10 @@ fun PersonScreen(ref: PersonRef, data: AppData, onBack: () -> Unit, onOpen: (Tit
             }
         }
 
-        ProgressiveBlurEdge(top = true, height = 120.dp, modifier = Modifier.align(Alignment.TopCenter))
-        Row(
+        }
+
+        TopBlur(haze, topInset + 68.dp, Modifier.align(Alignment.TopCenter))
+        androidx.compose.runtime.CompositionLocalProvider(LocalTopBackdrop provides topGlass) { Row(
             Modifier.align(Alignment.TopStart).fillMaxWidth()
                 .statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -258,6 +264,6 @@ fun PersonScreen(ref: PersonRef, data: AppData, onBack: () -> Unit, onOpen: (Tit
                 ref.name, Modifier.padding(start = 14.dp), maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = cs.onSurface
             )
-        }
+        } }
     }
 }

@@ -80,7 +80,7 @@ fun MangaDetailScreen(key: String, open: (MangaRoute) -> Unit, onBack: () -> Uni
     val webUrl = remember(source, key) { runCatching { (source as? HttpSource)?.getMangaUrl(m.toSManga()) }.getOrNull() }
     val next = m.nextUnread()
 
-    Column(Modifier.fillMaxSize()) {
+    BlurHeaderScaffold(header = {
         MangaHeader(if (selected.isEmpty()) "" else "${selected.size} selected", null, if (selected.isEmpty()) onBack else ({ selected.clear() })) {
             if (selected.isEmpty()) {
                 GlassIconButton(Ti.Refresh, "Refresh", { refresh() }, solid = 1f)
@@ -100,6 +100,8 @@ fun MangaDetailScreen(key: String, open: (MangaRoute) -> Unit, onBack: () -> Uni
                 GlassIconButton(Ti.ListCheck, "Select all", { selected.clear(); selected.addAll(visible.map { it.url }) }, solid = 1f)
             }
         }
+    }) { _ ->
+        Column(Modifier.fillMaxSize()) {
         FlixLazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(start = FlixDims.screenPad, end = FlixDims.screenPad, bottom = 48.dp)) {
             item {
                 Row {
@@ -137,7 +139,7 @@ fun MangaDetailScreen(key: String, open: (MangaRoute) -> Unit, onBack: () -> Uni
                         MangaInfoBody(info.copy(genres = emptyList()), showSynopsis = false)
                     }
                 }
-                if (shownGenres.isNotEmpty()) androidx.compose.foundation.lazy.LazyRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (shownGenres.isNotEmpty()) androidx.compose.foundation.lazy.LazyRow(Modifier.padding(top = 10.dp).bleedHorizontally(FlixDims.screenPad), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = FlixDims.screenPad), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     items(shownGenres.distinct()) { g -> FlixChip(g, false, { open(MangaRoute.Search(g)) }) }
                 }
                 Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -206,6 +208,7 @@ fun MangaDetailScreen(key: String, open: (MangaRoute) -> Unit, onBack: () -> Uni
                 FlixChip("Delete download", false, { urls.forEach { MangaDownloads.delete(ctx, key, it) }; selected.clear() })
             }
             Spacer(Modifier.navigationBarsPadding())
+        }
         }
     }
 

@@ -28,8 +28,8 @@ android {
         applicationId = "com.raman.coverflix"
         minSdk = 26
         targetSdk = 37
-        versionCode = 9
-        versionName = "0.1.8"
+        versionCode = 10
+        versionName = "0.1.9"
 
         buildConfigField("String", "ANILIST_CLIENT_ID", "\"${oauthId("ANILIST_CLIENT_ID")}\"")
         buildConfigField("String", "MAL_CLIENT_ID", "\"${oauthId("MAL_CLIENT_ID")}\"")
@@ -41,7 +41,16 @@ android {
             optimization {
                 enable = false
             }
+            // Size: phones and TVs are arm. Dropping the x86 copies of the native libraries (QuickJS, zstd, ...) from the
+            // release APK saves several MB; debug builds keep every ABI so emulators still work.
+            ndk {
+                abiFilters.addAll(listOf("arm64-v8a", "armeabi-v7a"))
+            }
         }
+    }
+    // Size: the app's own languages live in assets/i18n, so the ~80 library locales in resources.arsc are dead weight.
+    androidResources {
+        localeFilters += listOf("en")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
@@ -97,6 +106,8 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.1")
     implementation("com.google.zxing:core:3.5.3")
     // progressive backdrop blur for the top / bottom bars (falls back to a plain scrim below Android 12)
+    // top-bar blur (Apache-2.0), the version BitChord ships
+    implementation("dev.chrisbanes.haze:haze:1.3.1")
     // okhttp 5.3.2 is what CloudStream's NiceHttp resolves to anyway; declare it so nothing is ambiguous.
     implementation("com.squareup.okhttp3:okhttp:5.3.2")
 

@@ -172,15 +172,18 @@ fun MangaLibraryScreen(data: AppData, open: (MangaRoute) -> Unit, onBack: () -> 
     }
     var section by rememberSaveable { mutableIntStateOf(0) }
     val gridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
-    Column(Modifier.fillMaxSize()) {
+    BlurHeaderScaffold(header = {
         MangaHeader("Library", null, onBack)
         ChipScroller { librarySections.forEachIndexed { i, s -> FlixChip(s, section == i, { section = i }) } }
-        if (MangaStore.loadedProfile != profile) Loading()
+    }) { _ ->
+        Column(Modifier.fillMaxSize()) {
+        if (MangaStore.loadedProfile != profile) Loading(Modifier.padding(top = LocalHeaderInset.current))
         else when (section) {
             0 -> LibraryGrid(gridState, open) { open(MangaRoute.Extensions) }
             1 -> UpdatesList(open)
             2 -> HistoryList(open)
             else -> DownloadsList()
+        }
         }
     }
 }
@@ -238,7 +241,7 @@ private fun LibraryGrid(state: LazyGridState, open: (MangaRoute) -> Unit, onBrow
                 if (MangaStore.updating == null && MangaStore.updateErrors > 0)
                     Text("${MangaStore.updateErrors} titles couldn’t be updated", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelMedium)
                 if (MangaStore.categories.isNotEmpty()) Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Modifier.fillMaxWidth().bleedHorizontally(FlixDims.screenPad).horizontalScroll(rememberScrollState()).padding(horizontal = FlixDims.screenPad), horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FlixChip("All (${all.size})", category == -1, { category = -1 })
                     if (all.any { it.categories.isEmpty() }) FlixChip("Default", category == 0, { category = 0 })

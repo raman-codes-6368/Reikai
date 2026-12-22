@@ -64,6 +64,32 @@ class Prefs(ctx: Context) {
         get() = sp.getBoolean("auto_torrents", true)
         set(v) = sp.edit().putBoolean("auto_torrents", v).apply()
 
+    /** Bottom navigation look: "stacked" (docked bar) or "floating" (glass pill above the content). */
+    var navStyle: String
+        get() = sp.getString("nav_style", "floating") ?: "floating"
+        set(v) = sp.edit().putString("nav_style", v).apply()
+
+    /** Visible bottom tabs in display order, as comma-separated tab ids (0 Movies, 1 Anime, 2 Manga, 3 Downloads, 4 Settings). */
+    var navTabs: String
+        get() = sp.getString("nav_tabs", "0,1,2,3,4") ?: "0,1,2,3,4"
+        set(v) = sp.edit().putString("nav_tabs", v).apply()
+
+    /** Feed customisation. Hidden keys look like "m:<row>" / "a:<row>" (m = Movies, a = Anime, "@" names are page sections). */
+    fun readFeedHidden(): List<String> = readStrings("feed_hidden")
+    fun writeFeedHidden(l: List<String>) = writeStrings("feed_hidden", l)
+    fun readFeedOrder(feed: String): List<String> = readStrings("feed_order_$feed")
+    fun writeFeedOrder(feed: String, l: List<String>) = writeStrings("feed_order_$feed", l)
+
+    private fun readStrings(key: String): List<String> = runCatching {
+        val a = JSONArray(sp.getString(key, null) ?: return emptyList())
+        (0 until a.length()).map { a.getString(it) }
+    }.getOrDefault(emptyList())
+
+    private fun writeStrings(key: String, l: List<String>) {
+        if (l.isEmpty()) sp.edit().remove(key).apply()
+        else sp.edit().putString(key, JSONArray().also { a -> l.forEach { a.put(it) } }.toString()).apply()
+    }
+
     /**
      * First-run tutorial + profile creation done. Installs that already have profiles or library data from an
      * earlier version count as done, so only genuinely new users see it.

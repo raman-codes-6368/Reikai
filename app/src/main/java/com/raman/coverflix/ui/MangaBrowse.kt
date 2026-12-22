@@ -70,9 +70,12 @@ fun MangaSourcesPage(data: AppData, open: (MangaRoute) -> Unit, onBack: () -> Un
         MangaDownloads.load(ctx)
         MangaHost.get(ctx).ensureLoaded()
     }
-    Column(Modifier.fillMaxSize()) {
+    BlurHeaderScaffold(header = {
         MangaHeader("Sources", "Browse and configure manga sources", onBack)
+    }) { _ ->
+        Column(Modifier.fillMaxSize()) {
         if (MangaStore.loadedProfile != profile) Loading() else SourcesList(data, open)
+        }
     }
 }
 
@@ -177,7 +180,7 @@ fun MangaSourceScreen(data: AppData, route: MangaRoute.Source, open: (MangaRoute
     val nearEnd by remember { derivedStateOf { (grid.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= items.size - 6 } }
     LaunchedEffect(nearEnd, loading) { if (nearEnd && !loading && hasNext && error == null && items.isNotEmpty()) load(false, generation) }
 
-    Column(Modifier.fillMaxSize()) {
+    BlurHeaderScaffold(header = {
         MangaHeader(source.name, source.language.uppercase(), onBack) {
             GlassIconButton(Ti.LayoutGrid, "Grid or list", { MangaPrefs.browseList = !MangaPrefs.browseList }, solid = 1f)
         }
@@ -191,6 +194,8 @@ fun MangaSourceScreen(data: AppData, route: MangaRoute.Source, open: (MangaRoute
             FlixChip("Popular", plain && !latest, { latest = false; submitted = ""; query = ""; useFilters = false; generation++ })
             if (source.supportsLatest) FlixChip("Latest", plain && latest, { latest = true; submitted = ""; query = ""; useFilters = false; generation++ })
         }
+    }) { _ ->
+        Column(Modifier.fillMaxSize()) {
         FlixLazyVerticalGrid(
             if (MangaPrefs.browseList) androidx.compose.foundation.lazy.grid.GridCells.Fixed(1) else mangaGrid(),
             Modifier.fillMaxSize(), state = grid,
@@ -218,6 +223,7 @@ fun MangaSourceScreen(data: AppData, route: MangaRoute.Source, open: (MangaRoute
                     items.isEmpty() -> Note("Nothing found.")
                 }
             }
+        }
         }
     }
     if (filtering) FilterDialog(filters, onReset = { filters = source.getFilterList() }, onApply = {
@@ -260,13 +266,15 @@ fun MangaSearchScreen(data: AppData, route: MangaRoute.Search, open: (MangaRoute
             }.awaitAll()
         }
     }
-    Column(Modifier.fillMaxSize()) {
+    BlurHeaderScaffold(header = {
         MangaHeader(if (route.migrateFrom != null) "Migrate" else "Global search", "${sources.size} sources", onBack)
         Row(Modifier.padding(horizontal = FlixDims.screenPad, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             DialogSearchField(query, { query = it }, "Search all sources", Modifier.weight(1f))
             GlassIconButton(Ti.Search, "Search", { submitted = query.trim() }, solid = 1f)
         }
-        if (migrating) Loading()
+    }) { _ ->
+        Column(Modifier.fillMaxSize()) {
+        if (migrating) Loading(Modifier.padding(top = LocalHeaderInset.current))
         FlixLazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 40.dp)) {
             if (submitted.isNotBlank()) items(sources, key = { it.source.id }) { ref ->
                 val id = ref.source.id
@@ -300,6 +308,7 @@ fun MangaSearchScreen(data: AppData, route: MangaRoute.Search, open: (MangaRoute
                     }
                 }
             }
+        }
         }
     }
 }
@@ -351,8 +360,10 @@ fun MangaExtensionsScreen(data: AppData, onBack: () -> Unit) {
         }
     }
 
-    Column(Modifier.fillMaxSize()) {
+    BlurHeaderScaffold(header = {
         MangaHeader("Extensions", "${installed.size} installed", onBack)
+    }) { _ ->
+        Column(Modifier.fillMaxSize()) {
         FlixLazyColumn(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = FlixDims.screenPad, end = FlixDims.screenPad, bottom = 150.dp),
@@ -387,7 +398,7 @@ fun MangaExtensionsScreen(data: AppData, onBack: () -> Unit) {
                 Column {
                     DialogSearchField(query, { query = it }, "Search extensions")
                     if (langs.size > 1) androidx.compose.foundation.lazy.LazyRow(
-                        Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Modifier.padding(top = 8.dp).bleedHorizontally(FlixDims.screenPad), contentPadding = PaddingValues(horizontal = FlixDims.screenPad), horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         item { FlixChip("All languages", MangaPrefs.languages.isEmpty(), { MangaPrefs.languages = emptySet() }) }
                         items(langs) { l ->
@@ -425,6 +436,7 @@ fun MangaExtensionsScreen(data: AppData, onBack: () -> Unit) {
                 }
             }
         }
+        }
     }
 }
 
@@ -452,7 +464,7 @@ private fun FilterRow(filter: Filter<*>, changed: () -> Unit) {
         is Filter.Text -> Column(Modifier.padding(vertical = 4.dp)) { ProfileField(filter.state, { filter.state = it; changed() }, filter.name) }
         is Filter.Select<*> -> {
             DialogSection(filter.name)
-            androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            androidx.compose.foundation.lazy.LazyRow(Modifier.bleedHorizontally(20.dp), contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(filter.values.size) { i -> FlixChip(filter.values[i].toString(), filter.state == i, { filter.state = i; changed() }) }
             }
         }

@@ -82,6 +82,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -170,7 +172,11 @@ import com.raman.coverflix.data.PlayCtx
 import com.raman.coverflix.data.SourceHealth
 import com.raman.coverflix.data.Stream
 import com.raman.coverflix.data.StreamLang
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.unit.IntOffset
+import kotlinx.coroutines.flow.first
 import com.raman.coverflix.data.SubtitleTrack
+import com.raman.coverflix.ui.glass.backdrops.LayerBackdrop
 import com.raman.coverflix.data.OpenSubtitles
 import com.raman.coverflix.data.OsSubtitle
 import kotlinx.coroutines.Job
@@ -190,7 +196,9 @@ private enum class Panel { NONE, SPEED, AUDIO, SUBTITLES, SUBSTYLE, CUSTOMIZE, O
 private enum class Fit(val label: String, val mode: Int) {
     FIT("Fit", AspectRatioFrameLayout.RESIZE_MODE_FIT),
     ZOOM("Zoom", AspectRatioFrameLayout.RESIZE_MODE_ZOOM),
-    STRETCH("Stretch", AspectRatioFrameLayout.RESIZE_MODE_FILL)
+    STRETCH("Stretch", AspectRatioFrameLayout.RESIZE_MODE_FILL);
+
+    val icon: ImageVector get() = when (this) { FIT -> Ti.FitScreen; ZOOM -> Ti.ZoomIn; STRETCH -> Ti.FillScreen }
 }
 
 /** [fraction] set = a brightness / volume level (0..1, volume up to 2 with the boost) shown as the side bar; [onRight] picks its edge. */
@@ -392,12 +400,21 @@ private fun TorrentGate(
             }
         }
         if (ctx != null && canSwitch) {
-            PlayerSheet(sources, { sources = false }, fullscreen = session.mode == WatchMode.FULL) {
+            val sourcesState = remember { MutableTransitionState(false) }
+            val full = session.mode == WatchMode.FULL
+            val sourcesSheet: @Composable BoxScope.() -> Unit = {
+                PlayerSheet(sources, { sources = false }, sourcesState, fullscreen = full) {
                 StreamPickerContent(
                     data, StreamReq(ctx.streamType, ctx.videoId, ctx.label, ctx.episode), ctx.title,
                     { st, subs -> sources = false; onSwitch(st, subs) }, Modifier.fillMaxWidth().weight(1f), onClose = { sources = false }, currentUrl = magnet,
                     lang = StreamLang.of(ctx.language)
                 )
+            }
+            }
+            val host = LocalSheetHost.current
+            if (full || host == null) sourcesSheet()
+            else if (sources || sourcesState.currentState || !sourcesState.isIdle) AppOverlay(host) { backdrop ->
+                PanelOverlay(backdrop, sources, { sources = false }, sourcesSheet)
             }
         }
     }
@@ -486,12 +503,16 @@ private fun ExoPlayback(
                 ctx?.language?.let { StreamLang.of(it).audio }?.takeIf { it.isNotBlank() }?.let {
                     trackSelectionParameters = trackSelectionParameters.buildUpon().setPreferredAudioLanguage(it).build()
                 }
+                trackSelectionParameters = withDefaultSubtitles(trackSelectionParameters)
                 setPlaybackSpeed(PlayerPrefs.speed)
                 prepare()
                 // A session restored after a fresh launch waits in the mini player, paused, until the viewer presses Play.
                 playWhenReady = !session.holdPaused
             }
     }
+
+    // Set once the viewer picks a subtitle by hand: the default stops applying to this video.
+    val subPicked = remember(exo) { booleanArrayOf(false) }
 
     DisposableEffect(exo) { session.player = exo; onDispose { if (session.player === exo) session.player = null } }
     val retried = remember(exo) { intArrayOf(0) }
@@ -571,11 +592,14 @@ private fun ExoPlayback(
     val watchedMs = remember(exo) { longArrayOf(0L) }
 
     val previousEp = ctx?.let { episodes.previous(it.videoId) }
-    val nextEp = ctx?.let { episodes.next(it.videoId) }
+    // With "skip filler" on, the next episode is the next canon one; [nextSkipped] counts the filler passed over to reach it.
+    val nextPick = ctx?.let { episodes.nextPlayable(it.videoId, PlayerPrefs.autoSkipFiller) }
+    val nextEp = nextPick?.first
+    val nextSkipped = nextPick?.second ?: 0
     var ended by remember(exo) { mutableStateOf(false) }
     LaunchedEffect(ended, nextEp?.request?.id) {
         // Straight on to the next episode, on the same source (see playEpisode in PlayerScreen).
-        if (ended && PlayerPrefs.autoNext) nextEp?.let { onEpisode(it) }
+        if (ended && PlayerPrefs.autoNext) nextEp?.let { session.fillerSkipped = nextSkipped; onEpisode(it) }
     }
     // A few minutes before the end, search the next episode's sources in the background so it starts right away.
     LaunchedEffect(exo, nextEp?.request?.id) {
@@ -615,6 +639,18 @@ private fun ExoPlayback(
             }
             override fun onTracksChanged(t: Tracks) {
                 tracks = t; tick++
+                // A track whose language is only named in its label ("Hindi") is missed by the player's own matching.
+                val want = PlayerPrefs.subDefault
+                if (!subPicked[0] && want != "auto" && want != "off") {
+                    val text = t.groups.filter { it.type == C.TRACK_TYPE_TEXT }
+                    if (text.none { g -> g.isSelected && isSubtitleIn(g.getTrackFormat(0), want) }) {
+                        text.firstOrNull { g -> g.isSupported && isSubtitleIn(g.getTrackFormat(0), want) }?.let { g ->
+                            exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+                                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                                .setOverrideForType(TrackSelectionOverride(g.mediaTrackGroup, 0)).build()
+                        }
+                    }
+                }
                 // Silent video: the stream has audio, but none of it is in a format this phone can decode (AC3, DTS, TrueHD…).
                 // Prefer another source over playing in silence.
                 val audio = t.groups.filter { it.type == C.TRACK_TYPE_AUDIO }
@@ -703,7 +739,11 @@ private fun ExoPlayback(
     var touches by remember { mutableIntStateOf(0) }       // bumped by every control tap: restarts the auto-hide timer
     var locked by remember { mutableStateOf(false) }
     var showUnlock by remember { mutableStateOf(false) }
+    var unlocking by remember { mutableStateOf(false) }   // the lock is opening; controls return once it has
     var panel by remember { mutableStateOf(Panel.NONE) }
+    // Subtitle delay in ms (+ = later), per video. [subDelayApplied] is what the loaded subtitle files already reflect.
+    var subDelay by remember(exo) { mutableLongStateOf(0L) }
+    var subDelayApplied by remember(exo) { mutableLongStateOf(0L) }
     // A subtitle downloaded from the online subtitles joins the running video: same spot, same play state, and it is switched on.
     val attachSubtitle: (SubtitleTrack) -> Unit = { t ->
         val item = exo.currentMediaItem
@@ -718,10 +758,59 @@ private fun ExoPlayback(
                 exo.setMediaItem(item.buildUpon().setSubtitleConfigurations(have + cfg).build(), pos)
                 exo.prepare()
                 exo.playWhenReady = wasPlaying
+                // The new file needs the current delay too.
+                if (subDelay != 0L) subDelayApplied = Long.MIN_VALUE
             }
             exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setPreferredTextLanguage(t.lang).build()
         }
+    }
+    // The stream brought nothing in the default language: fetch it from the online subtitles.
+    LaunchedEffect(exo) {
+        val want = PlayerPrefs.subDefault
+        if (ctx == null || want == "auto" || want == "off" || !PlayerPrefs.subAutoOnline || !OpenSubtitles.configured) return@LaunchedEffect
+        androidx.compose.runtime.snapshotFlow { ready }.first { it }
+        delay(800)
+        fun covered() = subPicked[0] || exo.currentTracks.groups.any { g ->
+            g.type == C.TRACK_TYPE_TEXT && isSubtitleIn(g.getTrackFormat(0), want)
+        }
+        if (covered()) return@LaunchedEffect
+        try {
+            val best = OpenSubtitles.search(OpenSubtitles.queryFor(ctx), listOf(want)).firstOrNull { !it.machineMade }
+                ?: return@LaunchedEffect
+            val track = OpenSubtitles.download(best)
+            if (!covered()) attachSubtitle(track)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // No network or no quota: the video plays on without them.
+        }
+    }
+    // Retimes the subtitle files that load from the web whenever the delay changes (see SubtitleShift), once the viewer stops tapping.
+    LaunchedEffect(exo, subDelay, subDelayApplied) {
+        if (subDelay == subDelayApplied) return@LaunchedEffect
+        delay(650)
+        val item = exo.currentMediaItem ?: return@LaunchedEffect
+        val have = item.localConfiguration?.subtitleConfigurations.orEmpty()
+        if (have.isNotEmpty()) {
+            val rebuilt = have.map { c ->
+                val orig = c.id ?: c.uri.toString()
+                val uri = when {
+                    subDelay == 0L -> Uri.parse(orig)
+                    orig.startsWith("http") -> SubtitleShift.shifted(context, orig, subDelay, ctx?.headers.orEmpty())?.let { Uri.fromFile(it) } ?: c.uri
+                    else -> c.uri
+                }
+                c.buildUpon().setUri(uri).setId(orig).build()
+            }
+            val lang = exo.currentTracks.groups.firstOrNull { it.type == C.TRACK_TYPE_TEXT && it.isSelected }?.getTrackFormat(0)?.language
+            val wasPlaying = exo.playWhenReady
+            exo.setMediaItem(item.buildUpon().setSubtitleConfigurations(rebuilt).build(), exo.currentPosition)
+            exo.prepare()
+            exo.playWhenReady = wasPlaying
+            if (lang != null) exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setPreferredTextLanguage(lang).build()
+        }
+        subDelayApplied = subDelay
     }
     // Hand this stream to another video app: pause here, remember the spot, pass position / headers / subtitles along.
     val openExternal: (String) -> Unit = { pkg ->
@@ -796,7 +885,8 @@ private fun ExoPlayback(
             dur = if (exo.duration == C.TIME_UNSET || exo.isCurrentMediaItemLive) 0L else exo.duration
             buf = exo.bufferedPosition
             session.progress = if (dur > 0L) (pos.toFloat() / dur).coerceIn(0f, 1f) else 0f
-            delay(if (controls) 250 else if (session.mode != WatchMode.FULL) 500 else 1000)
+            // A panel (Sources, Audio…) is open: the page behind it needn't redraw four times a second.
+            delay(if (panel != Panel.NONE) 1000 else if (controls) 250 else if (session.mode != WatchMode.FULL) 500 else 1000)
         }
     }
     // Skip intro / recap / outro: AniSkip for anime, TheIntroDB / IntroDB for series. Looked up once the length is known.
@@ -807,15 +897,36 @@ private fun ExoPlayback(
         skips = softCall { SkipTimes.forPlayback(ctx, d) }.orEmpty()
     }
     val activeSkip = if (live || scrub != null) null else skips.firstOrNull { pos >= it.startMs && pos < it.endMs - 1_500 }
-    // The button stays up for 10 s of the segment by itself, and for the whole segment while the controls are showing.
+    // The button is offered for the first 10 s of a segment (all of it while the controls are up). Where the segment is
+    // entered mid-way, e.g. resuming inside an intro, the 10 s start when it is entered.
+    var skipWindow by remember(exo) { mutableLongStateOf(-1L) }
+    LaunchedEffect(activeSkip?.startMs) {
+        val start = activeSkip?.startMs ?: return@LaunchedEffect
+        skipWindow = start
+        delay(10_000)
+        if (skipWindow == start) skipWindow = -1L
+    }
+    // Segments already skipped (by tap or automatically): going back into one does not skip it again by itself.
+    val skipDone = remember(exo) { HashSet<Long>() }
     val showSkip = activeSkip != null && !locked && !browsing && panel == Panel.NONE && error == null && mode != WatchMode.MINI &&
-            !PipHost.inPip && (controls || pos - activeSkip.startMs < 10_000)
+            !PipHost.inPip && (controls || skipWindow == activeSkip.startMs)
     fun doSkip(s: SkipSegment) {
         FlixHaptics.perform(hapticView, Haptic.CLICK)
+        skipDone += s.startMs
         val toEnd = s.endMs == Long.MAX_VALUE || (dur > 0 && s.endMs >= dur - 3_000)
-        if (s.kind == SkipKind.OUTRO && toEnd && nextEp != null) { playEpisode(nextEp); return }
+        if (s.kind == SkipKind.OUTRO && toEnd && nextEp != null) { session.fillerSkipped = nextSkipped; playEpisode(nextEp); return }
+        // On the watch page the confirmation would be drawn under the controls: let them go.
+        if (!fullscreen) controls = false
         seekToMs(if (s.endMs == Long.MAX_VALUE) (dur - 500).coerceAtLeast(0L) else s.endMs)
         showHud(Hud(Ti.PlayerForward, s.kind.label.removePrefix("Skip ").replaceFirstChar { it.uppercase() } + " skipped"))
+    }
+    // Arrived by passing over filler episodes: say so once.
+    LaunchedEffect(exo, ready) {
+        val n = session.fillerSkipped
+        if (ready && n > 0) {
+            session.fillerSkipped = 0
+            showHud(Hud(Ti.PlayerForward, if (n == 1) "Skipped 1 filler episode" else "Skipped $n filler episodes"))
+        }
     }
 
     // Controls fade away on their own while playing.
@@ -828,7 +939,8 @@ private fun ExoPlayback(
     }
     LaunchedEffect(hudStamp) { if (hud != null) { delay(900); hud = null } }
     LaunchedEffect(flashStamp) { if (flashSide != 0) { delay(750); flashSide = 0 } }
-    LaunchedEffect(showUnlock, locked) { if (showUnlock) { delay(2500); showUnlock = false } }
+    LaunchedEffect(showUnlock, locked, unlocking) { if (showUnlock && !unlocking) { delay(2500); showUnlock = false } }
+    LaunchedEffect(unlocking) { if (unlocking) { delay(600); locked = false; showUnlock = false; controls = true } }
     LaunchedEffect(sleepAt) {
         if (sleepAt > 0L) {
             delay((sleepAt - SystemClock.elapsedRealtime()).coerceAtLeast(0L))
@@ -874,7 +986,7 @@ private fun ExoPlayback(
             Key.MediaPause -> { exo.pause(); controls = true; poke(); return true }
             Key.MediaFastForward -> { remoteFlash(1); return true }
             Key.MediaRewind -> { remoteFlash(-1); return true }
-            Key.MediaNext -> { nextEp?.let { playEpisode(it) }; return nextEp != null }
+            Key.MediaNext -> { nextEp?.let { session.fillerSkipped = nextSkipped; playEpisode(it) }; return nextEp != null }
             Key.MediaPrevious -> { previousEp?.let { playEpisode(it) }; return previousEp != null }
         }
         if (locked) {
@@ -914,7 +1026,16 @@ private fun ExoPlayback(
         lp.screenBrightness = v
         w.attributes = lp
     }
+    // Pulling the status bar down (notifications / quick settings) or the gesture bar up belongs to the system: a drag that
+    // starts in those edge strips never moves brightness, volume or the seek position.
+    val guardDensity = androidx.compose.ui.platform.LocalDensity.current
+    val topGuard = WindowInsets.statusBarsIgnoringVisibility.getTop(guardDensity) + with(guardDensity) { 14.dp.toPx() }
+    val bottomGuard = WindowInsets.navigationBarsIgnoringVisibility.getBottom(guardDensity) + with(guardDensity) { 10.dp.toPx() }
 
+    // The picture is recorded so the controls, panels and chips can be liquid glass over it. Not on TV, where the video
+    // is a SurfaceView on its own hardware layer and cannot be sampled.
+    val playerGlass = if (FlixLayout.isTv) null else rememberTopBackdrop()
+    androidx.compose.runtime.CompositionLocalProvider(LocalPlayerBackdrop provides playerGlass, LocalTopBackdrop provides playerGlass) {
     Box(
         Modifier.fillMaxSize().background(Color.Black)
             .onPreviewKeyEvent { onRemoteKey(it) }
@@ -967,7 +1088,7 @@ private fun ExoPlayback(
                     sub.setLift(if (controls && !locked) 0.26f else 0f)
                 }
             },
-            modifier = Modifier.fillMaxSize().graphicsLayer { scaleX = zoom; scaleY = zoom }
+            modifier = Modifier.fillMaxSize().then(if (playerGlass != null) Modifier.recordTopBackdrop(playerGlass) else Modifier).graphicsLayer { scaleX = zoom; scaleY = zoom }
         )
 
         // A single tap waits briefly for a second one, so double-tap skipping never shows or hides the controls.
@@ -976,6 +1097,7 @@ private fun ExoPlayback(
         fun handleTap(x: Float, width: Float, seekTaps: Boolean) {
             val zone = if (x < width * 0.35f) -1 else if (x > width * 0.65f) 1 else 0
             fun skip(dir: Int) {
+                controls = false
                 flashSecs = if (flashSide == dir) flashSecs + step else step
                 flashSide = dir; flashDir = dir; flashStamp++; seekBy(dir * step)
             }
@@ -1015,7 +1137,7 @@ private fun ExoPlayback(
                         }
                     )
                 }
-                .pointerInput(locked, live) {
+                .pointerInput(locked, live, topGuard, bottomGuard) {
                     if (locked) return@pointerInput
                     var axis = 0            // 1 = horizontal seek, 2 = vertical brightness/volume, 3 = ignored
                     var left = true
@@ -1032,6 +1154,7 @@ private fun ExoPlayback(
                         onDragStart = { o ->
                             axis = 0; travelled = 0f; left = o.x < size.width / 2f
                             startPos = exo.currentPosition; target = startPos
+                            if (o.y < topGuard || o.y > size.height - bottomGuard) axis = 3
                         },
                         onDragEnd = { finish() },
                         onDragCancel = { finish() }
@@ -1099,14 +1222,53 @@ private fun ExoPlayback(
             SeekRipple(flashDir > 0, flashSecs, flashStamp, Modifier.fillMaxHeight().fillMaxWidth(0.4f))
         }
 
-        // Brightness / volume / seek HUD and the 2× hold pill.
-        AnimatedVisibility(
-            visible = hud != null && hud?.fraction == null, modifier = Modifier.align(androidx.compose.ui.BiasAlignment(0f, -0.7f)),
-            enter = scaleIn(spring(0.7f, 500f), initialScale = 0.85f) + slideInVertically(spring(0.8f, 500f)) { -it / 2 },
-            exit = scaleOut(targetScale = 0.9f) + fadeOut(tween(150))
+        // Toast lane, top centre: the resume notice, gesture feedback and the 2× pill stack here, one under the other, so they never
+        // cover each other or the controls. It drops below the top bar while the controls are up; on the watch page (where the
+        // controls fill the small video) it waits for them to hide.
+        val laneTop by animateDpAsState(if (fullscreen) (if (controls) 84.dp else 20.dp) else 10.dp, flixSpring(1f, 500f), label = "laneTop")
+        val laneOpen = !(mode == WatchMode.INLINE && controls) && mode != WatchMode.MINI && !PipHost.inPip
+        // Held in plain boxes so a pill keeps its content while it fades out.
+        val hudLatch = remember { arrayOfNulls<Hud>(1) }
+        val hudNow = hud
+        if (hudNow != null && hudNow.fraction == null) hudLatch[0] = hudNow
+        val resumeLatch = remember { longArrayOf(0L) }
+        if (resumedAt > 0L) resumeLatch[0] = resumedAt
+        // A notch on one side must not drag the pills off-centre: pad both sides by the larger cutout so the lane stays
+        // centred on the screen.
+        val lanePadDensity = androidx.compose.ui.platform.LocalDensity.current
+        val laneDir = androidx.compose.ui.platform.LocalLayoutDirection.current
+        val laneSide = with(lanePadDensity) {
+            maxOf(WindowInsets.displayCutout.getLeft(this, laneDir), WindowInsets.displayCutout.getRight(this, laneDir)).toDp()
+        }
+        Column(
+            Modifier.align(Alignment.TopCenter).fillMaxWidth().padding(horizontal = laneSide).padding(top = laneTop),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            val h = hud
-            if (h != null) HudPill(h)
+            AnimatedVisibility(laneOpen && resumedAt > 0L && ready && !locked, enter = PlayerMotion.toastEnter, exit = PlayerMotion.toastExit) {
+                Row(
+                    Modifier.plGlass().padding(start = 14.dp, end = 5.dp, top = 5.dp, bottom = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Ti.History, null, Modifier.size(16.dp), tint = Color.White.copy(alpha = 0.8f))
+                    Text(
+                        "Resumed at ${fmtTime(resumeLatch[0])}", Modifier.padding(start = 8.dp), color = Color.White,
+                        style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        "Start over", Modifier.padding(start = 10.dp).bounceClick { resumedAt = 0L; seekToMs(0L); FlixHaptics.perform(hapticView, Haptic.CLICK) }
+                            .clip(RoundedCornerShape(50)).background(cs.primary).padding(horizontal = 14.dp, vertical = 7.dp),
+                        color = cs.onPrimary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+            AnimatedVisibility(laneOpen && hudNow != null && hudNow.fraction == null, enter = PlayerMotion.toastEnter, exit = PlayerMotion.toastExit) {
+                hudLatch[0]?.let { HudPill(it) }
+            }
+            AnimatedVisibility(laneOpen && boost, enter = PlayerMotion.toastEnter, exit = PlayerMotion.toastExit) {
+                HudPill(Hud(Ti.PlayerForward, "2x")) {
+                    Icon(androidx.compose.ui.res.painterResource(com.raman.coverflix.R.drawable.ic_forward_custom), null, Modifier.size(14.dp), tint = Color.White)
+                }
+            }
         }
         // Brightness (left) and volume (right): a tall level bar that springs in from its edge, like CoverPlay.
         val level = hud?.takeIf { it.fraction != null }
@@ -1119,16 +1281,6 @@ private fun ExoPlayback(
                 value = l.fraction ?: 0f, onRight = l.onRight, modifier = Modifier.fillMaxSize()
             )
         }
-        AnimatedVisibility(
-            visible = boost, modifier = Modifier.align(androidx.compose.ui.BiasAlignment(0f, -0.7f)),
-            enter = scaleIn(spring(0.7f, 500f), initialScale = 0.85f) + slideInVertically(spring(0.8f, 500f)) { -it / 2 },
-            exit = scaleOut(targetScale = 0.9f) + fadeOut(tween(150))
-        ) {
-            HudPill(Hud(Ti.PlayerForward, "2x")) {
-                Icon(androidx.compose.ui.res.painterResource(com.raman.coverflix.R.drawable.ic_forward_custom), null, Modifier.size(14.dp), tint = Color.White)
-            }
-        }
-
         // Buffering spinner while the controls are hidden (with controls up it replaces the play icon).
         AnimatedVisibility(
             visible = buffering && ready && error == null && (!controls || locked), modifier = Modifier.align(Alignment.Center),
@@ -1166,11 +1318,24 @@ private fun ExoPlayback(
                             ctx?.title?.name ?: title, color = Color.White, style = MaterialTheme.typography.titleLarge.copy(letterSpacing = (-0.3).sp),
                             fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis
                         )
+                        val show = PlayerPrefs::showsTitle
+                        // Sources read "CloudStream · GokuHD": the repo type first, then the source itself.
+                        val origin = ctx?.source.orEmpty()
+                        val repo = if (" · " in origin) origin.substringBefore(" · ") else ""
+                        val source = if (" · " in origin) origin.substringAfter(" · ") else origin
                         val line = listOfNotNull(
-                            subLabel(ctx), about.episodeTitle, ctx?.title?.year?.takeIf { it.isNotBlank() && subLabel(ctx) == null },
-                            exo.videoSize.height.takeIf { it > 0 }?.let { "${it}p" }, ctx?.source?.takeIf { it.isNotBlank() }
+                            subLabel(ctx)?.takeIf { show(TitlePart.EPISODE) },
+                            about.episodeTitle?.takeIf { show(TitlePart.EPISODE_TITLE) },
+                            ctx?.title?.year?.takeIf { show(TitlePart.YEAR) && it.isNotBlank() && subLabel(ctx) == null },
+                            exo.videoSize.height.takeIf { show(TitlePart.RESOLUTION) && it > 0 }?.let { "${it}p" },
+                            listOf(repo.takeIf { show(TitlePart.REPO) }, source.takeIf { show(TitlePart.SOURCE) })
+                                .filterNot { it.isNullOrBlank() }.joinToString(" · ").takeIf { it.isNotBlank() }
                         ).joinToString("  •  ")
-                        if (line.isNotBlank()) Text(line, color = Color.White, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        val filler = ctx != null && episodes.isFiller(ctx.videoId)
+                        if (line.isNotBlank() || filler) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (filler) FillerBadge(compact = true)
+                            if (line.isNotBlank()) Text(line, Modifier.weight(1f, fill = false), color = Color.White, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                     }
                     if (live) { PlayerLiveBadge(); Spacer(Modifier.width(8.dp)) }
                     if (PlayerPrefs.shows(PlayerButton.PIP)) BarAction(Ti.PictureInPicture, "Picture in picture") { poke(); enterPip() }
@@ -1180,19 +1345,19 @@ private fun ExoPlayback(
                         if (preferred.isNotBlank() && ExternalPlayer.installed(context).any { it.packageName == preferred }) openExternal(preferred)
                         else panel = Panel.EXTERNAL
                     }
-                    if (PlayerPrefs.shows(PlayerButton.LOCK)) BarAction(Ti.Lock, "Lock controls") { locked = true; controls = false; showUnlock = true }
+                    if (PlayerPrefs.shows(PlayerButton.LOCK)) BarAction(Ti.Lock, "Lock controls") { unlocking = false; locked = true; controls = false; showUnlock = true }
                     BarAction(Ti.Adjustments, "Customize player") { poke(); panel = Panel.CUSTOMIZE }
                 }
 
                 // Transport: previous · back · play/pause · forward · next.
-                Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(28.dp)) {
+                Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
                     val series = episodes.order.size > 1 && PlayerPrefs.shows(PlayerButton.PREV_NEXT)
                     val seekButtons = !live && PlayerPrefs.shows(PlayerButton.SEEK)
                     if (series) EpisodeStep(Ti.SkipPrevious, "Previous episode", previousEp != null) { previousEp?.let { playEpisode(it) } }
-                    if (seekButtons) SeekDisc(false, step) { poke(); seekBy(-step) }
+                    if (seekButtons) SeekDisc(false, step, 58.dp) { poke(); seekBy(-step) }
                     PlayDisc(playing, buffering, modifier = Modifier.focusRequester(playFocus)) { poke(); if (exo.isPlaying) exo.pause() else exo.play() }
-                    if (seekButtons) SeekDisc(true, step) { poke(); seekBy(step) }
-                    if (series) EpisodeStep(Ti.SkipNext, "Next episode", nextEp != null) { nextEp?.let { playEpisode(it) } }
+                    if (seekButtons) SeekDisc(true, step, 58.dp) { poke(); seekBy(step) }
+                    if (series) EpisodeStep(Ti.SkipNext, "Next episode", nextEp != null) { nextEp?.let { session.fillerSkipped = nextSkipped; playEpisode(it) } }
                 }
 
                 // Bottom: seek bar between elapsed and remaining time, then labelled actions.
@@ -1221,18 +1386,21 @@ private fun ExoPlayback(
                         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), verticalAlignment = Alignment.CenterVertically) {
                             if (PlayerPrefs.shows(PlayerButton.EPISODES) && ctx != null && (ctx.streamType == "series" || ctx.streamType == "anime")) TextAction(Ti.ListCheck, "Episodes") { poke(); browsing = true }
                             if (PlayerPrefs.shows(PlayerButton.SOURCES) && canSwitch) TextAction(Ti.Server, "Sources") { poke(); panel = Panel.SOURCES }
-                            if (PlayerPrefs.shows(PlayerButton.AUDIO)) TextAction(Ti.Headphones, "Audio") { poke(); panel = Panel.AUDIO }
+                            if (PlayerPrefs.shows(PlayerButton.AUDIO)) TextAction(Ti.AudioTrack, "Audio") { poke(); panel = Panel.AUDIO }
                             if (PlayerPrefs.shows(PlayerButton.SUBTITLES)) TextAction(Ti.Captions, "Subtitles") { poke(); panel = Panel.SUBTITLES }
-                            if (PlayerPrefs.shows(PlayerButton.SPEED)) TextAction(Ti.PlayerForward, if (speed == 1f) "Speed" else speedLabel(speed)) { poke(); panel = Panel.SPEED }
-                            if (PlayerPrefs.shows(PlayerButton.SLEEP)) TextAction(Ti.Moon, if (sleepAt > 0L) "Sleep · ${(sleepAt - SystemClock.elapsedRealtime()) / 60_000L + 1}m" else "Sleep timer") { poke(); panel = Panel.SLEEP }
+                            if (PlayerPrefs.shows(PlayerButton.SPEED)) TextAction(Ti.Gauge, if (speed == 1f) "Speed" else speedLabel(speed)) { poke(); panel = Panel.SPEED }
+                            if (PlayerPrefs.shows(PlayerButton.SLEEP)) TextAction(
+                                if (sleepAt > 0L) Ti.MoonFilled else Ti.Moon,
+                                if (sleepAt > 0L) "Sleep · ${(sleepAt - SystemClock.elapsedRealtime()) / 60_000L + 1}m" else "Sleep timer"
+                            ) { poke(); panel = Panel.SLEEP }
                             if (PlayerPrefs.shows(PlayerButton.DOWNLOAD) && canDownload && ctx != null) TextAction(Ti.Download, "Download") {
                                 poke(); DownloadStore.start(context, ctx, url)
                             }
                         }
                         if (PlayerPrefs.shows(PlayerButton.MINIMIZE)) BarAction(Ti.Minimize, "Exit full screen") { poke(); session.mode = WatchMode.INLINE }
-                        if (PlayerPrefs.shows(PlayerButton.ASPECT)) BarAction(Ti.AspectRatio, "Aspect: ${fit.label}") {
+                        if (PlayerPrefs.shows(PlayerButton.ASPECT)) BarAction(fit.icon, "Aspect: ${fit.label}") {
                             poke(); fit = Fit.entries[(fit.ordinal + 1) % Fit.entries.size]; zoom = 1f
-                            showHud(Hud(Ti.AspectRatio, fit.label))
+                            showHud(Hud(fit.icon, fit.label))
                         }
                         val skip = PlayerPrefs.skipSeconds
                         if (!live && skip > 0 && PlayerPrefs.shows(PlayerButton.SKIP_INTRO)) Text(
@@ -1252,23 +1420,27 @@ private fun ExoPlayback(
             enter = PlayerMotion.controlsEnter, exit = PlayerMotion.controlsExit,
             modifier = Modifier.fillMaxSize()
         ) {
-            val shownPos = scrub?.let { (it * dur).toLong() } ?: pos
-            InlineControls(
-                live = live, playing = playing, buffering = buffering, shownPos = shownPos, dur = dur,
-                progress = if (dur > 0) (shownPos.toFloat() / dur).coerceIn(0f, 1f) else 0f,
-                bufFrac = if (dur > 0) (buf.toFloat() / dur).coerceIn(0f, 1f) else 0f,
-                step = step,
-                showRemaining = showRemaining, accent = cs.primary,
-                onToggleRemaining = { poke(); showRemaining = !showRemaining },
-                onMinimize = onBack,
-                onFullscreen = { poke(); session.mode = WatchMode.FULL },
-                onPip = { poke(); enterPip() },
-                onMore = { poke(); panel = Panel.MORE },
-                onPlayPause = { poke(); if (exo.isPlaying) exo.pause() else exo.play() },
-                onSeekBy = { poke(); seekBy(it) },
-                onScrub = { f -> scrub = f; poke() },
-                onScrubEnd = { f -> scrub = null; if (f >= 0f && dur > 0) seekToMs((f * dur).toLong()) }
-            )
+            // Not until the player has grown: the controls don't fit in the mini-sized picture.
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+                if (maxWidth < 240.dp) return@BoxWithConstraints
+                val shownPos = scrub?.let { (it * dur).toLong() } ?: pos
+                InlineControls(
+                    live = live, playing = playing, buffering = buffering, shownPos = shownPos, dur = dur,
+                    progress = if (dur > 0) (shownPos.toFloat() / dur).coerceIn(0f, 1f) else 0f,
+                    bufFrac = if (dur > 0) (buf.toFloat() / dur).coerceIn(0f, 1f) else 0f,
+                    step = step,
+                    showRemaining = showRemaining, accent = cs.primary,
+                    onToggleRemaining = { poke(); showRemaining = !showRemaining },
+                    onMinimize = onBack,
+                    onFullscreen = { poke(); session.mode = WatchMode.FULL },
+                    onPip = { poke(); enterPip() },
+                    onMore = { poke(); panel = Panel.MORE },
+                    onPlayPause = { poke(); if (exo.isPlaying) exo.pause() else exo.play() },
+                    onSeekBy = { poke(); seekBy(it) },
+                    onScrub = { f -> scrub = f; poke() },
+                    onScrubEnd = { f -> scrub = null; if (f >= 0f && dur > 0) seekToMs((f * dur).toLong()) }
+                )
+            }
         }
         // Controls hidden on the watch page: a hairline of progress along the bottom edge.
         if (mode == WatchMode.INLINE && !controls && ready && error == null && dur > 0L && !PipHost.inPip) {
@@ -1276,29 +1448,27 @@ private fun ExoPlayback(
             Box(Modifier.align(Alignment.BottomStart).fillMaxWidth((pos.toFloat() / dur).coerceIn(0f, 1f)).height(2.5.dp).background(cs.primary))
         }
 
-        // Skip intro / recap / outro, bottom right, above the controls.
+        // Skip intro / recap / outro: bottom right, kept clear of the controls. Full screen sits it above the bottom bar; on the
+        // watch page (controls over a small 16:9 video) it moves up beside the transport buttons while they are showing.
+        val skipBeside = !fullscreen && controls
+        val skipBottom by animateDpAsState(
+            if (skipBeside) 0.dp else if (fullscreen) (if (controls) 128.dp else 24.dp) else 14.dp, flixSpring(1f, 500f), label = "skipBottom"
+        )
         AnimatedVisibility(
             visible = showSkip,
-            modifier = Modifier.align(Alignment.BottomEnd).windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
-                .padding(end = if (fullscreen) 24.dp else 12.dp, bottom = if (fullscreen) (if (controls) 120.dp else 36.dp) else (if (controls) 64.dp else 14.dp)),
+            modifier = Modifier.align(if (skipBeside) Alignment.CenterEnd else Alignment.BottomEnd)
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                .padding(end = if (fullscreen) 24.dp else 10.dp, bottom = skipBottom),
             enter = PlayerMotion.popIn(0.7f), exit = PlayerMotion.popOut()
         ) {
             val s = activeSkip ?: skips.firstOrNull()
             if (s != null) {
                 val toEnd = s.endMs == Long.MAX_VALUE || (dur > 0 && s.endMs >= dur - 3_000)
-                val label = if (s.kind == SkipKind.OUTRO && toEnd && nextEp != null) "Next episode" else s.kind.label
-                val shape = RoundedCornerShape(50)
-                Row(
-                    Modifier.bounceClick { doSkip(s) }.clip(shape).background(Color.White)
-                        .padding(horizontal = if (fullscreen) 20.dp else 14.dp, vertical = if (fullscreen) 11.dp else 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(Ti.PlayerForward, null, Modifier.size(if (fullscreen) 20.dp else 16.dp), tint = Color.Black)
-                    Text(
-                        label, Modifier.padding(start = 8.dp), color = Color.Black,
-                        fontSize = if (fullscreen) 15.sp else 13.sp, fontWeight = FontWeight.Bold
-                    )
-                }
+                val label = if (skipBeside) "Skip" else if (s.kind == SkipKind.OUTRO && toEnd && nextEp != null) "Next episode" else s.kind.label
+                SkipPill(
+                    label, compact = !fullscreen, auto = PlayerPrefs.autoSkip && playing && s.startMs !in skipDone,
+                    token = s.startMs, onSkip = { doSkip(s) }
+                )
             }
         }
 
@@ -1309,34 +1479,20 @@ private fun ExoPlayback(
         ) {
             val pill = RoundedCornerShape(50)
             Row(
-                Modifier.bounceClick({ locked = false; showUnlock = false; controls = true }).clip(pill).background(PlCapsule)
-                    .border(0.75.dp, PlHairline, pill).padding(start = 6.dp, end = 18.dp, top = 6.dp, bottom = 6.dp),
+                Modifier.bounceClick({ unlocking = true }).plGlass(pill)
+                    .padding(start = 6.dp, end = 18.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(Modifier.size(44.dp).clip(CircleShape).background(cs.primary), Alignment.Center) {
-                    Icon(Ti.LockOpen, "Unlock", Modifier.size(22.dp), tint = cs.onPrimary)
+                    AnimatedContent(
+                        unlocking,
+                        transitionSpec = { (fadeIn(tween(220, delayMillis = 90)) + scaleIn(spring(dampingRatio = 0.45f, stiffness = 500f), initialScale = 0.5f)) togetherWith (fadeOut(tween(90)) + scaleOut(tween(90), targetScale = 0.7f)) },
+                        label = "unlock"
+                    ) { open ->
+                        Icon(if (open) Ti.LockOpen else Ti.Lock, if (open) "Unlocked" else "Unlock", Modifier.size(24.dp), tint = cs.onPrimary)
+                    }
                 }
                 Text("Tap to unlock", Modifier.padding(start = 12.dp), color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-            }
-        }
-
-        // "Resumed at 12:34 · Start over", for a few seconds after a video picks up where it was left.
-        AnimatedVisibility(
-            visible = resumedAt > 0L && ready && !locked && !PipHost.inPip && mode != WatchMode.MINI,
-            modifier = Modifier.align(Alignment.BottomStart).windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)).padding(start = if (fullscreen) 24.dp else 12.dp, bottom = if (fullscreen) (if (controls) 120.dp else 28.dp) else (if (controls) 64.dp else 14.dp)),
-            enter = fadeIn(FlixMotion.tweenFor(200)), exit = fadeOut(FlixMotion.tweenFor(200))
-        ) {
-            Row(
-                Modifier.clip(RoundedCornerShape(50)).background(Color.Black.copy(alpha = 0.72f)).border(0.75.dp, PlHairline, RoundedCornerShape(50))
-                    .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Resumed at ${fmtTime(resumedAt)}", color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                Text(
-                    "Start over", Modifier.padding(start = 12.dp).bounceClick { resumedAt = 0L; seekToMs(0L); FlixHaptics.perform(hapticView, Haptic.CLICK) }
-                        .clip(RoundedCornerShape(50)).background(cs.primary).padding(horizontal = 14.dp, vertical = 8.dp),
-                    color = cs.onPrimary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold
-                )
             }
         }
 
@@ -1363,7 +1519,7 @@ private fun ExoPlayback(
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
                 ) {
                     if (!compact) Box(Modifier.size(56.dp).clip(CircleShape).background(cs.primary.copy(alpha = 0.16f)), Alignment.Center) {
-                        Icon(Ti.InfoCircle, null, Modifier.size(28.dp), tint = cs.primary)
+                        Icon(Ti.InfoCircle, null, Modifier.size(24.dp), tint = cs.primary)
                     }
                     Text("Can’t play this stream", Modifier.padding(top = if (compact) 0.dp else 14.dp), fontWeight = FontWeight.Bold, color = Color.White, style = MaterialTheme.typography.titleMedium)
                     Text(code, Modifier.padding(top = 4.dp), color = PlSecondary, style = MaterialTheme.typography.labelMedium)
@@ -1380,7 +1536,7 @@ private fun ExoPlayback(
         if (ctx != null) {
             val open = browsing && fullscreen
             BackHandler(enabled = open) { browsing = false }
-            EpisodeBrowser(open, episodes, ctx.videoId, { browsing = false }) { playEpisode(it) }
+            EpisodeBrowser(open, episodes, ctx.videoId, { browsing = false }) { session.fillerSkipped = 0; playEpisode(it) }
         }
 
         // ── Sheets (speed, tracks, quality, sources, more) ──
@@ -1420,7 +1576,7 @@ private fun ExoPlayback(
                             val opts = trackOptions(tracks, C.TRACK_TYPE_AUDIO, origLang)
                             if (opts.isEmpty()) PanelHint("This stream has a single audio track")
                             opts.forEach { o ->
-                                SheetRow(o.label, o.sub, o.selected, Ti.Headphones) {
+                                SheetRow(o.label, o.sub, o.selected, Ti.AudioTrack) {
                                     exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
                                         .setOverrideForType(TrackSelectionOverride(o.group.mediaTrackGroup, listOf(o.index))).build()
                                     tick++
@@ -1432,11 +1588,13 @@ private fun ExoPlayback(
                         key(tick) {
                             val opts = trackOptions(tracks, C.TRACK_TYPE_TEXT, null)
                             SheetRow("Off", null, opts.none { it.selected }, Ti.Captions) {
+                                subPicked[0] = true
                                 exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
                                 tick++
                             }
                             opts.forEach { o ->
                                 SheetRow(o.label, o.sub, o.selected, Ti.Captions) {
+                                    subPicked[0] = true
                                     exo.trackSelectionParameters = exo.trackSelectionParameters.buildUpon()
                                         .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
                                         .setOverrideForType(TrackSelectionOverride(o.group.mediaTrackGroup, listOf(o.index))).build()
@@ -1445,11 +1603,30 @@ private fun ExoPlayback(
                             }
                             if (opts.isEmpty()) PanelHint("No subtitles came with this stream")
                             Spacer(Modifier.height(6.dp))
-                            if (ctx != null) SheetRow("Online subtitles", "Search and download subtitles for this video", false, Ti.Search) { panel = Panel.OPENSUBS }
-                            SheetRow("Customize subtitles", "Font, size, outline, shadow, spacing and position", false, Ti.Typography) { panel = Panel.SUBSTYLE }
+                            if (ctx != null) SheetRow("Online subtitles", "Search and download subtitles for this video", false, Ti.Search, check = false) { panel = Panel.OPENSUBS }
+                            SheetRow("Customize subtitles", if (subDelay != 0L) "Delay ${delayLabel(subDelay)} · font, size, outline and position" else "Delay, font, size, outline, shadow and position", false, Ti.Typography, check = false) { panel = Panel.SUBSTYLE }
                         }
                     }
                     Panel.SUBSTYLE -> PanelScaffold("Subtitle style", { panel = Panel.NONE }, onBack = { panel = Panel.SUBTITLES }) {
+                        SheetLabel("Subtitle delay")
+                        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            StepButton(Ti.Minus, "Earlier") { subDelay = (subDelay - 100L).coerceIn(-30_000L, 30_000L) }
+                            Text(
+                                delayLabel(subDelay), Modifier.weight(1f), color = if (subDelay == 0L) Color.White else cs.primary,
+                                textAlign = TextAlign.Center, fontSize = 30.sp, fontWeight = FontWeight.Black
+                            )
+                            StepButton(Ti.Plus, "Later") { subDelay = (subDelay + 100L).coerceIn(-30_000L, 30_000L) }
+                        }
+                        Row(Modifier.fillMaxWidth().padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            PlChip("−1 s", false, { subDelay = (subDelay - 1_000L).coerceIn(-30_000L, 30_000L) }, Modifier.weight(1f))
+                            PlChip("Reset", subDelay == 0L, { subDelay = 0L }, Modifier.weight(1f))
+                            PlChip("+1 s", false, { subDelay = (subDelay + 1_000L).coerceIn(-30_000L, 30_000L) }, Modifier.weight(1f))
+                        }
+                        PanelHint(
+                            if (subDelay != subDelayApplied) "Applying…"
+                            else "Plus shows subtitles later, minus earlier. Works for subtitle files from add-ons and online subtitles; subtitles built into the video file can't be moved."
+                        )
+                        Spacer(Modifier.height(10.dp))
                         // The settings controls, themed dark for the player.
                         MaterialTheme(colorScheme = darkColorScheme(primary = cs.primary, onPrimary = cs.onPrimary, surfaceContainer = PlTile)) {
                             CompositionLocalProvider(LocalContentColor provides Color.White) { SubtitleStyleControls() }
@@ -1457,7 +1634,7 @@ private fun ExoPlayback(
                     }
                     Panel.CUSTOMIZE -> PanelScaffold("Customize player", { panel = Panel.NONE }) { PlayerCustomizeControls() }
                     Panel.OPENSUBS -> PanelScaffold("Online subtitles", { panel = Panel.NONE }, onBack = { panel = Panel.SUBTITLES }) {
-                        if (ctx != null) OpenSubsPanel(ctx, attachSubtitle) { panel = Panel.SUBTITLES }
+                        if (ctx != null) OpenSubsPanel(ctx, { subPicked[0] = true; attachSubtitle(it) }) { panel = Panel.SUBTITLES }
                     }
                     Panel.EXTERNAL -> PanelScaffold("Play in external player", { panel = Panel.NONE }) {
                         val apps = remember(panel) { ExternalPlayer.installed(context) }
@@ -1467,7 +1644,7 @@ private fun ExoPlayback(
                                 panel = Panel.NONE; openExternal(app.packageName)
                             }
                         }
-                        SheetRow("Other apps…", "Choose from every app on your device", false, Ti.ExternalLink) {
+                        SheetRow("Other apps…", "Choose from every app on your device", false, Ti.ExternalLink, check = false) {
                             panel = Panel.NONE; openExternal("")
                         }
                     }
@@ -1480,18 +1657,28 @@ private fun ExoPlayback(
                         }
                     }
                     Panel.MORE -> PanelScaffold("Player settings", { panel = Panel.NONE }) {
-                        val tiles = buildList<TileSpec> {
-                            add(TileSpec(Ti.Headphones, "Audio", null) { panel = Panel.AUDIO })
-                            add(TileSpec(Ti.Captions, "Subtitles", null) { panel = Panel.SUBTITLES })
-                            add(TileSpec(Ti.PlayerForward, "Speed", speedLabel(speed)) { panel = Panel.SPEED })
-                            add(TileSpec(Ti.AspectRatio, "Aspect", fit.label) { fit = Fit.entries[(fit.ordinal + 1) % Fit.entries.size]; panel = Panel.NONE })
-                            add(TileSpec(Ti.Moon, "Sleep timer", if (sleepAt > 0L) "On" else null) { panel = Panel.SLEEP })
-                            if (canSwitch) add(TileSpec(Ti.Server, "Sources", null) { panel = Panel.SOURCES })
-                            add(TileSpec(Ti.ExternalLink, "External", null) { panel = Panel.EXTERNAL })
-                            if (canDownload && ctx != null) add(TileSpec(Ti.Download, "Download", null) { panel = Panel.NONE; DownloadStore.start(context, ctx, url) })
-                            add(TileSpec(Ti.Adjustments, "Customize", null) { panel = Panel.CUSTOMIZE })
+                        val audio = trackOptions(tracks, C.TRACK_TYPE_AUDIO, origLang).firstOrNull { it.selected }?.label
+                        val subs = trackOptions(tracks, C.TRACK_TYPE_TEXT, null).firstOrNull { it.selected }?.label
+                        key(tick) {
+                            PlGroup {
+                                MenuLine(Ti.AudioTrack, "Audio", audio ?: "Default") { panel = Panel.AUDIO }
+                                MenuLine(Ti.Captions, "Subtitles", subs ?: "Off") { panel = Panel.SUBTITLES }
+                                MenuLine(Ti.Gauge, "Playback speed", speedLabel(speed)) { panel = Panel.SPEED }
+                                MenuLine(fit.icon, "Aspect", fit.label, opens = false) {
+                                    fit = Fit.entries[(fit.ordinal + 1) % Fit.entries.size]
+                                }
+                            }
                         }
-                        SheetGrid(tiles, 3) { t, m -> ActionTile(t.icon, t.label, t.sub, t.onClick, m) }
+                        Spacer(Modifier.height(8.dp))
+                        PlGroup {
+                            MenuLine(Ti.Moon, "Sleep timer", if (sleepAt > 0L) "On" else "Off") { panel = Panel.SLEEP }
+                            if (canSwitch) MenuLine(Ti.Server, "Sources", ctx?.source.orEmpty()) { panel = Panel.SOURCES }
+                            MenuLine(Ti.ExternalLink, "External player", "") { panel = Panel.EXTERNAL }
+                            if (canDownload && ctx != null) MenuLine(Ti.Download, "Download", "", opens = false) {
+                                panel = Panel.NONE; DownloadStore.start(context, ctx, url)
+                            }
+                            MenuLine(Ti.Adjustments, "Customize player", "") { panel = Panel.CUSTOMIZE }
+                        }
                     }
                     Panel.NONE -> {}
                 }
@@ -1499,10 +1686,31 @@ private fun ExoPlayback(
         }
         // Full screen: the sheet sits over the video. Watch page: the video box is too small, so it opens as a dialog.
         if (fullscreen) sheet()
-        else if (panel != Panel.NONE || panelState.currentState || !panelState.isIdle) androidx.compose.ui.window.Dialog(
+        else if (panel != Panel.NONE || panelState.currentState || !panelState.isIdle) {
+            val host = LocalSheetHost.current
+            if (host != null) AppOverlay(host) { backdrop ->
+                PanelOverlay(backdrop, panel != Panel.NONE, { panel = Panel.NONE }, sheet)
+            } else androidx.compose.ui.window.Dialog(
             onDismissRequest = { panel = Panel.NONE },
             properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-        ) { FullBleedDialog(); Box(Modifier.fillMaxSize()) { sheet() } }
+        ) {
+            FullBleedDialog()
+            // Anything this panel opens must stack above its own window.
+            androidx.compose.runtime.CompositionLocalProvider(LocalSheetHost provides null) { Box(Modifier.fillMaxSize()) { sheet() } }
+            }
+        }
+    }
+    }
+}
+
+/** A player panel opened from the watch page: drawn over the whole app so it frosts what is behind it. */
+@Composable
+private fun PanelOverlay(backdrop: LayerBackdrop?, open: Boolean, onClose: () -> Unit, sheet: @Composable BoxScope.() -> Unit) {
+    androidx.compose.runtime.CompositionLocalProvider(
+        LocalOverlayGlass provides OverlayGlass(backdrop), LocalPlayerBackdrop provides null
+    ) {
+        BackHandler(enabled = open, onBack = onClose)
+        Box(Modifier.fillMaxSize()) { sheet() }
     }
 }
 
@@ -1524,19 +1732,18 @@ private fun FullBleedDialog() {
 
 /** Player chrome tokens, shared with the stream list inside the Sources sheet. */
 internal val PlSurface = Color(0xFF1F1E1C)
-internal val PlTile = Color(0xFF343434)
+internal val PlTile = Color(0x17FFFFFF)
 internal val PlHairline = Color(0x1FFFFFFF)
 internal val PlSecondary = SubtextGray
 internal val PlCapsule = Color(0x66000000)
 internal val PlDisc = Color(0x73000000)
 
-private class TileSpec(val icon: ImageVector, val label: String, val sub: String?, val onClick: () -> Unit)
 
 @Composable
 private fun HudPill(h: Hud, icon: (@Composable () -> Unit)? = null) {
     // Same look as CoverPlay's gesture pill.
     Row(
-        Modifier.clip(CircleShape).background(Color.Black.copy(alpha = 0.58f)).padding(horizontal = 14.dp, vertical = 7.dp),
+        Modifier.plGlass().padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
@@ -1562,39 +1769,39 @@ private fun PlayerLiveBadge() {
 
 /** Bare 10-second arrow with a generous touch target. */
 @Composable
-private fun SeekDisc(forward: Boolean, secs: Int, size: Dp = 60.dp, onClick: () -> Unit) {
-    Box(Modifier.size(size).bounceClick(onClick).clip(CircleShape), Alignment.Center) {
-        Icon(Ti.RotateCw, if (forward) "Forward $secs seconds" else "Back $secs seconds", Modifier.size(size * 0.73f).graphicsLayer { scaleX = if (forward) 1f else -1f }, tint = Color.White)
-        Text("$secs", color = Color.White, fontSize = (size.value * 0.18f).sp, fontWeight = FontWeight.Black)
+private fun SeekDisc(forward: Boolean, secs: Int, size: Dp = 58.dp, onClick: () -> Unit) {
+    PlBareButton(size, onClick) {
+        Icon(Ti.RotateCw, if (forward) "Forward $secs seconds" else "Back $secs seconds", Modifier.size(32.dp).graphicsLayer { scaleX = if (forward) 1f else -1f }, tint = Color.White)
+        Text("$secs", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Black)
     }
 }
 
 /** Previous / next episode; dimmed at the ends of the list. */
 @Composable
-private fun EpisodeStep(icon: ImageVector, description: String, enabled: Boolean, size: Dp = 52.dp, onClick: () -> Unit) {
-    Box(Modifier.size(size).bounceClick(onClick).clip(CircleShape), Alignment.Center) {
-        Icon(icon, description, Modifier.size(size * 0.62f), tint = Color.White.copy(alpha = if (enabled) 1f else 0.35f))
+private fun EpisodeStep(icon: ImageVector, description: String, enabled: Boolean, size: Dp = 46.dp, onClick: () -> Unit) {
+    PlBareButton(size, onClick) {
+        Icon(icon, description, Modifier.size(28.dp), tint = Color.White.copy(alpha = if (enabled) 1f else 0.35f))
     }
 }
 
 /**
- * Primary play/pause: just the icon on the video, no disc behind it. Play and pause cross-fade with a small scale,
- * and the whole control squeezes a little under the finger.
+ * Primary play/pause: the largest control, a bare icon with no disc behind it. Play and pause cross-fade with a small
+ * scale, and it squeezes a little under the finger like every other button.
  */
 @Composable
-private fun PlayDisc(playing: Boolean, buffering: Boolean, size: Dp = 56.dp, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun PlayDisc(playing: Boolean, buffering: Boolean, size: Dp = 72.dp, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val t by animateFloatAsState(if (playing) 1f else 0f, tween(220, easing = FastOutSlowInEasing), label = "playPause")
-    Box(modifier.size(size).bounceClick(onClick).clip(CircleShape), Alignment.Center) {
-        if (buffering) FlixSpinner(Modifier.size(size * 0.6f), color = Color.White, strokeWidth = 3.dp)
+    PlBareButton(size, onClick, modifier) {
+        if (buffering) FlixSpinner(Modifier.size(size * 0.5f), color = Color.White, strokeWidth = 3.dp)
         else {
             Icon(
                 Ti.Play, if (playing) null else "Play",
-                Modifier.size(size * 0.84f).graphicsLayer { val k = 1f - 0.25f * t; scaleX = k; scaleY = k; alpha = 1f - t },
+                Modifier.size(40.dp).graphicsLayer { val k = 1f - 0.25f * t; scaleX = k; scaleY = k; alpha = 1f - t },
                 tint = Color.White
             )
             Icon(
                 Ti.Pause, if (playing) "Pause" else null,
-                Modifier.size(size * 0.84f).graphicsLayer { val k = 0.75f + 0.25f * t; scaleX = k; scaleY = k; alpha = t },
+                Modifier.size(40.dp).graphicsLayer { val k = 0.75f + 0.25f * t; scaleX = k; scaleY = k; alpha = t },
                 tint = Color.White
             )
         }
@@ -1609,21 +1816,21 @@ private fun TimeText(text: String, modifier: Modifier = Modifier) {
 /** Icon + label button in the bottom row. */
 @Composable
 private fun TextAction(icon: ImageVector, label: String, onClick: () -> Unit) {
+    val tint = Color.White
     Row(
-        Modifier.height(44.dp).bounceClick(onClick).clip(RoundedCornerShape(50)).padding(horizontal = 12.dp),
+        Modifier.height(42.dp).bounceClick(onClick).clip(RoundedCornerShape(50)).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         val labels = PlayerPrefs.buttonLabels
-        Icon(icon, if (labels) null else label, Modifier.size(if (labels) 20.dp else 22.dp), tint = Color.White)
-        if (labels) Text(label, Modifier.padding(start = 8.dp), color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Icon(icon, if (labels) null else label, Modifier.size(if (labels) 20.dp else 22.dp), tint = tint)
+        if (labels) Text(label, Modifier.padding(start = 8.dp), color = tint, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
     }
 }
 
+/** Bare round icon button of the top and bottom bars. */
 @Composable
 private fun BarAction(icon: ImageVector, description: String, onClick: () -> Unit) {
-    Box(Modifier.size(46.dp).bounceClick(onClick).clip(CircleShape), Alignment.Center) {
-        Icon(icon, description, Modifier.size(24.dp), tint = Color.White)
-    }
+    PlBareButton(46.dp, onClick) { Icon(icon, description, Modifier.size(24.dp), tint = Color.White) }
 }
 
 /** Rounded seek bar: dim track, brighter buffered stretch, accent progress, white thumb that grows while dragged. */
@@ -1661,7 +1868,8 @@ private fun SeekBar(
                 val px = size.width * progress.coerceIn(0f, 1f)
                 drawRoundRect(accent, Offset(0f, y), Size(px.coerceAtLeast(h), h), r)
                 val tr = thumb.toPx() / 2
-                val c = Offset(px.coerceIn(tr, size.width - tr), size.height / 2)
+                // The bar can be narrower than its thumb (player still at mini size): never hand coerceIn an empty range.
+                val c = Offset(px.coerceIn(tr, (size.width - tr).coerceAtLeast(tr)), size.height / 2)
                 drawCircle(Color.Black.copy(alpha = 0.28f), tr + 1.5.dp.toPx(), c)
                 drawCircle(accent, tr, c)
             }
@@ -1697,7 +1905,8 @@ private fun BoxScope.PlayerSheet(
     val scrimState = remember { MutableTransitionState(false) }
     scrimState.targetState = visible
     AnimatedVisibility(scrimState, Modifier.fillMaxSize(), enter = fadeIn(FlixMotion.tweenFor(200)), exit = fadeOut(FlixMotion.tweenFor(200))) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.6f)).scrimClickable { onClose() })
+        val dim = if (LocalOverlayGlass.current != null) 0.25f else 0.6f
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = dim)).scrimClickable { onClose() })
     }
     var drag by remember { mutableFloatStateOf(0f) }
     // A swiped-away panel keeps its offset while it leaves (no jump back); reset on the next open.
@@ -1715,8 +1924,8 @@ private fun BoxScope.PlayerSheet(
         ) {
             Column(
                 Modifier.widthIn(max = 560.dp).fillMaxWidth().heightIn(max = sheetHeight.dp)
-                    .graphicsLayer { translationY = drag }
-                    .clip(topShape).background(PlSurface)
+                    .offset { IntOffset(0, drag.roundToInt()) }
+                    .plPanelSurface(topShape)
                     .scrimClickable { }
                     .navigationBarsPadding()
             ) {
@@ -1744,8 +1953,8 @@ private fun BoxScope.PlayerSheet(
     ) {
         Column(
             Modifier.width(width.dp).fillMaxHeight()
-                .graphicsLayer { translationX = drag }
-                .clip(shape).background(PlSurface)
+                .offset { IntOffset(drag.roundToInt(), 0) }
+                .plPanelSurface(shape)
                 .scrimClickable { }
                 .pointerInput(Unit) {
                     detectHorizontalDragGestures(
@@ -1835,17 +2044,29 @@ internal fun PlChip(text: String, selected: Boolean, onClick: () -> Unit, modifi
     }
 }
 
-/** Icon-over-label tile for the More sheet. */
+/** A rounded translucent card holding related rows, as in the app's other glass windows. */
 @Composable
-private fun ActionTile(icon: ImageVector, label: String, sub: String?, onClick: () -> Unit, modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(18.dp)
+private fun PlGroup(content: @Composable ColumnScope.() -> Unit) {
     Column(
-        modifier.bounceClick(onClick).heightIn(min = 88.dp).clip(shape).background(PlTile).padding(horizontal = 6.dp, vertical = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp)).background(Color.White.copy(alpha = 0.07f))
+            .border(0.5.dp, Color.White.copy(alpha = 0.10f), RoundedCornerShape(22.dp)).padding(4.dp),
+        content = content
+    )
+}
+
+/** Icon, name, current value and (when it opens another panel) a chevron. */
+@Composable
+private fun MenuLine(icon: ImageVector, label: String, value: String, opens: Boolean = true, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick)
+            .heightIn(min = 52.dp).padding(horizontal = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, null, Modifier.size(24.dp), tint = Color.White)
-        Text(label, Modifier.padding(top = 6.dp), color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, textAlign = TextAlign.Center)
-        if (sub != null) Text(sub, color = PlSecondary, fontSize = 11.sp, maxLines = 1, textAlign = TextAlign.Center)
+        Icon(icon, null, Modifier.size(21.dp), tint = Color.White)
+        Text(label, Modifier.padding(start = 14.dp, end = 12.dp), color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Text(value, Modifier.weight(1f), color = PlSecondary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.End)
+        // Ti has no right chevron: the down one, turned.
+        if (opens) Icon(Ti.ChevronDown, null, Modifier.padding(start = 6.dp).size(18.dp).graphicsLayer { rotationZ = -90f }, tint = PlSecondary)
     }
 }
 
@@ -1872,23 +2093,23 @@ private fun PlayerInfoCard(rows: List<Pair<String, String>>) {
 
 /** Selectable row: transparent until chosen, then an accent-tinted card with accent text and a check. */
 @Composable
-private fun SheetRow(label: String, sub: String?, selected: Boolean, icon: ImageVector? = null, onClick: () -> Unit) {
-    val accent = MaterialTheme.colorScheme.primary
-    val bg by animateColorAsState(if (selected) accent.copy(alpha = 0.15f) else Color.Transparent, FlixMotion.tweenFor(160), label = "rowBg")
-    val shape = RoundedCornerShape(14.dp)
+private fun SheetRow(label: String, sub: String?, selected: Boolean, icon: ImageVector? = null, check: Boolean = true, onClick: () -> Unit) {
+    val bg by animateColorAsState(if (selected && check) Color.White.copy(alpha = 0.10f) else Color.Transparent, FlixMotion.tweenFor(160), label = "rowBg")
     Row(
-        Modifier.fillMaxWidth().clip(shape).background(bg).clickable(onClick = onClick).heightIn(min = 52.dp).padding(horizontal = 12.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(bg).clickable(onClick = onClick)
+            .heightIn(min = 52.dp).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         if (icon != null) {
-            Icon(icon, null, Modifier.size(20.dp), tint = if (selected) accent else PlSecondary)
-            Spacer(Modifier.width(12.dp))
+            Icon(icon, null, Modifier.size(21.dp), tint = Color.White)
+            Spacer(Modifier.width(14.dp))
         }
-        Column(Modifier.weight(1f)) {
-            Text(label, color = if (selected) accent else Color.White, fontSize = 15.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (sub != null) Text(sub, color = PlSecondary, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(label, color = Color.White, fontSize = 15.sp, fontWeight = if (selected && check) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (sub != null) Text(sub, color = PlSecondary, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        if (selected) Icon(Ti.Check, null, Modifier.size(20.dp), tint = accent)
+        if (check) SelectCheck(selected)
+        else Icon(Ti.ChevronDown, null, Modifier.size(18.dp).graphicsLayer { rotationZ = -90f }, tint = PlSecondary)
     }
 }
 
@@ -1905,8 +2126,12 @@ private fun SheetSlider(label: String, shown: String, value: Float, range: Close
 @Composable
 private fun PlayerCustomizeControls() {
     val p = PlayerPrefs
+    SheetRow("Auto-skip intros and outros", "Skips by itself 3 seconds after the skip button appears", p.autoSkip) { p.updateAutoSkip(!p.autoSkip) }
+    SheetRow("Skip filler episodes", "Passes over anime filler when moving on to the next episode", p.autoSkipFiller) { p.updateAutoSkipFiller(!p.autoSkipFiller) }
     SheetRow("Button labels", if (p.buttonLabels) "Icons with text" else "Icons only", p.buttonLabels) { p.updateButtonLabels(!p.buttonLabels) }
     SheetSlider("Background dim", "${(p.controlsDim * 100).roundToInt()}%", p.controlsDim, 0f..0.6f) { p.updateControlsDim(it) }
+    SheetLabel("Under the title")
+    TitlePart.entries.forEach { t -> SheetRow(t.label, null, p.showsTitle(t)) { p.toggleTitle(t) } }
     SheetLabel("Visible buttons")
     PlayerButton.entries.forEach { b -> SheetRow(b.label, null, p.shows(b)) { p.setShown(b, !p.shows(b)) } }
     Spacer(Modifier.height(8.dp))
@@ -1949,6 +2174,9 @@ private fun sameLanguage(a: String?, b: String?): Boolean {
     return iso3(a) == iso3(b)
 }
 
+private fun delayLabel(ms: Long): String =
+    if (ms == 0L) "0.0 s" else (if (ms > 0) "+" else "−") + String.format(java.util.Locale.US, "%.1f s", kotlin.math.abs(ms) / 1000.0)
+
 private fun speedLabel(v: Float): String = (if (v % 1f == 0f) v.toInt().toString() else v.toString().trimEnd('0')) + "×"
 
 private fun signed(secs: Long): String = if (secs >= 0) "+$secs" else "$secs"
@@ -1960,6 +2188,21 @@ private fun fmtTime(ms: Long): String {
 }
 
 /** The video plus every subtitle track that came with the stream or from subtitle addons (shown under the CC button). */
+/** Applies Settings → Subtitles → Default subtitles to a new stream. "auto" leaves the player's own choice. */
+private fun withDefaultSubtitles(p: androidx.media3.common.TrackSelectionParameters) = when (val want = PlayerPrefs.subDefault) {
+    "auto" -> p
+    "off" -> p.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+    else -> p.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false).setPreferredTextLanguage(want).build()
+}
+
+private fun isSubtitleIn(f: androidx.media3.common.Format, code: String): Boolean {
+    val base = code.substringBefore('-')
+    val iso3 = runCatching { java.util.Locale(base).isO3Language }.getOrDefault(base)
+    val name = OpenSubtitles.languageName(base)
+    val lang = f.language.orEmpty().lowercase().substringBefore('-')
+    return lang == base || lang == iso3 || lang.equals(name, true) || f.label?.startsWith(name, true) == true
+}
+
 /** Network hiccups worth one more try on the same stream before giving up on it. */
 private fun isTransient(e: PlaybackException): Boolean = e.errorCode in setOf(
     PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
@@ -1995,13 +2238,13 @@ private fun InlineControls(
     onScrub: (Float) -> Unit, onScrubEnd: (Float) -> Unit
 ) {
     Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.34f)))
+        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = PlayerPrefs.controlsDim)))
         Box(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(72.dp).background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.6f), Color.Transparent))))
         Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(88.dp).background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f)))))
 
         Row(Modifier.align(Alignment.TopStart).fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(44.dp).bounceClick(onMinimize).clip(CircleShape), Alignment.Center) {
-                Icon(Ti.ChevronDown, "Minimise player", Modifier.size(32.dp), tint = Color.White)
+            PlBareButton(44.dp, onMinimize) {
+                Icon(Ti.ChevronDown, "Minimise player", Modifier.size(24.dp), tint = Color.White)
             }
             Spacer(Modifier.weight(1f))
             if (live) { PlayerLiveBadge(); Spacer(Modifier.width(6.dp)) }
@@ -2009,10 +2252,10 @@ private fun InlineControls(
             BarAction(Ti.Adjustments, "Player settings", onMore)
         }
 
-        Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-            if (!live && PlayerPrefs.shows(PlayerButton.SEEK)) SeekDisc(false, step, 50.dp) { onSeekBy(-step) }
-            PlayDisc(playing, buffering, 54.dp, onClick = onPlayPause)
-            if (!live && PlayerPrefs.shows(PlayerButton.SEEK)) SeekDisc(true, step, 50.dp) { onSeekBy(step) }
+        Row(Modifier.align(Alignment.Center), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            if (!live && PlayerPrefs.shows(PlayerButton.SEEK)) SeekDisc(false, step, 46.dp) { onSeekBy(-step) }
+            PlayDisc(playing, buffering, 56.dp, onClick = onPlayPause)
+            if (!live && PlayerPrefs.shows(PlayerButton.SEEK)) SeekDisc(true, step, 46.dp) { onSeekBy(step) }
         }
 
         Row(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = 12.dp, end = 2.dp), verticalAlignment = Alignment.CenterVertically) {

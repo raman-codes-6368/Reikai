@@ -2,6 +2,11 @@
 
 package com.raman.coverflix.ui
 
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.runtime.MutableFloatState
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.material3.Text
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -128,6 +133,8 @@ internal class WatchSession(
     /** Last known position of the stream on screen, and whether it was playing when the app went away. */
     @Volatile var lastPos: Long = startAt
     @Volatile var resumePlaying: Boolean = !startPaused
+    /** Filler episodes passed over to reach the episode now loading; the player announces it once. */
+    @Volatile var fillerSkipped: Int = 0
 
     /** The same session rebuilt for a new activity in the same process: same stream, second, mode and corner. */
     fun rebuilt(): WatchSession = WatchSession(nowUrl, title, now, lastPos, startPaused = !resumePlaying).also {
@@ -160,6 +167,10 @@ internal class WatchSession(
 internal val LocalMiniInset = compositionLocalOf { 0.dp }
 
 private val MiniMargin = 12.dp
+/** The mini player is a slim bar: the picture on the left, the title in the rest, play and close on the right. */
+private val MiniBarHeight = 60.dp
+private val MiniBarPad = 6.dp
+private val MiniBarShape = RoundedCornerShape(22.dp)
 
 /**
  * Hosts the player for the whole session. The player composable keeps one position in the tree, and only its size and
@@ -170,7 +181,7 @@ private val MiniMargin = 12.dp
  */
 @Composable
 internal fun WatchOverlay(
-    session: WatchSession, data: AppData, miniBottom: Dp,
+    session: WatchSession, data: AppData, miniBottom: Dp, glass: com.raman.coverflix.ui.glass.backdrops.LayerBackdrop?,
     onClose: () -> Unit, onOpenTitle: (Title) -> Unit
 ) {
     val context = LocalContext.current
@@ -192,6 +203,9 @@ internal fun WatchOverlay(
     // Where the mini player has been dragged to, relative to its docked corner.
     val ox = remember(session) { Animatable(0f) }
     val oy = remember(session) { Animatable(0f) }
+
+    // Sideways swipe on the mini player, shared by the bar and the picture drawn over it.
+    val slide = remember(session) { mutableFloatStateOf(0f) }
 
     val collapse: () -> Unit = {
         session.mode = if (session.mode == WatchMode.FULL) WatchMode.INLINE else WatchMode.MINI
@@ -288,14 +302,15 @@ internal fun WatchOverlay(
         val inlineH = minOf(maxWidth * 9f / 16f, maxHeight * 0.62f)
         val topPx = with(density) { sTop.toPx() }
         val inlineHpx = with(density) { inlineH.toPx() }
-        val miniW = minOf(maxWidth * 0.52f, 220.dp)
-        val miniWpx = with(density) { miniW.toPx() }
-        val miniHpx = miniWpx * 9f / 16f
+        val miniHpx = with(density) { (MiniBarHeight - MiniBarPad * 2).toPx() }
+        val miniWpx = miniHpx * 16f / 9f
         val marginPx = with(density) { MiniMargin.toPx() }
+        val padPx = with(density) { MiniBarPad.toPx() }
+        val barHpx = with(density) { MiniBarHeight.toPx() }
         val bottomPx = with(density) { (sBottom + miniBottom).toPx() }
-        // The four docking corners: bit 0 = right, bit 1 = bottom.
-        fun baseX(corner: Int) = if (corner and 1 != 0) pxW - marginPx - miniWpx else marginPx
-        fun baseY(corner: Int) = if (corner and 2 != 0) pxH - bottomPx - miniHpx - marginPx else topPx + marginPx
+        // Always docked: full width above the bottom bar, the video inset at its left end.
+        @Suppress("UNUSED_PARAMETER") fun baseX(corner: Int) = marginPx + padPx
+        @Suppress("UNUSED_PARAMETER") fun baseY(corner: Int) = pxH - bottomPx - marginPx - barHpx + padPx
         val dockY = baseY(session.corner)
         val travelPx = (dockY - topPx).coerceAtLeast(1f)
 
@@ -323,7 +338,7 @@ internal fun WatchOverlay(
                 val p = open.value.coerceIn(0f, 1f)
                 val mx = baseX(session.corner) + ox.value
                 val my = baseY(session.corner) + oy.value
-                IntOffset((mx * (1f - p)).roundToInt(), (my + (topPx - my) * p).roundToInt())
+                IntOffset(((mx + slide.floatValue) * (1f - p)).roundToInt(), (my + (topPx - my) * p).roundToInt())
             }
             .layout { m, _ ->
                 val p = open.value.coerceIn(0f, 1f)
@@ -335,48 +350,6 @@ internal fun WatchOverlay(
         val gestures: Modifier = when {
             inPip || full -> Modifier
             mode == WatchMode.MINI -> Modifier
-                .pointerInput(session) { detectTapGestures(onTap = { session.mode = WatchMode.INLINE }) }
-                .pointerInput(session, pxW, pxH, bottomPx) {
-                    var vx = 0f
-                    var vy = 0f
-                    detectDragGestures(
-                        onDragStart = { vx = ox.value; vy = oy.value },
-                        onDragEnd = {
-                            val c = session.corner
-                            val absX = baseX(c) + vx
-                            val absY = baseY(c) + vy
-                            val offLeft = absX < -miniWpx * 0.4f
-                            val offRight = absX > pxW - miniWpx * 0.6f
-                            if (offLeft || offRight) onClose()
-                            else {
-                                val right = absX + miniWpx / 2f > pxW / 2f
-                                val bottom = absY + miniHpx / 2f > pxH / 2f
-                                val nc = (if (right) 1 else 0) or (if (bottom) 2 else 0)
-                                val rx = absX - baseX(nc)
-                                val ry = absY - baseY(nc)
-                                session.corner = nc
-                                scope.launch {
-                                    ox.snapTo(rx); oy.snapTo(ry)
-                                    launch { ox.animateTo(0f, spring(dampingRatio = 0.75f, stiffness = 380f)) }
-                                    oy.animateTo(0f, spring(dampingRatio = 0.75f, stiffness = 380f))
-                                }
-                            }
-                        },
-                        onDragCancel = {
-                            scope.launch {
-                                launch { ox.animateTo(0f) }
-                                oy.animateTo(0f)
-                            }
-                        }
-                    ) { change, drag ->
-                        change.consume()
-                        vx += drag.x
-                        vy += drag.y
-                        val x = vx
-                        val y = vy
-                        scope.launch { ox.snapTo(x); oy.snapTo(y) }
-                    }
-                }
             else -> Modifier.pointerInput(session, travelPx) {
                 var cur = 1f
                 var up = 0f
@@ -400,58 +373,101 @@ internal fun WatchOverlay(
                 }
             }
         }
+        // The bar itself sits behind the video, which is placed over its left end. It goes as the page opens.
+        val barShown by remember { derivedStateOf { open.value < 0.98f } }
+        if (!full && !inPip && barShown) MiniBar(
+            session, glass, onClose, slide,
+            Modifier.align(Alignment.BottomStart)
+                .padding(start = MiniMargin, end = MiniMargin, bottom = sBottom + miniBottom + MiniMargin)
+                .graphicsLayer { alpha = (1f - open.value * 2.2f).coerceIn(0f, 1f) }
+        )
         Box(
             place
                 .graphicsLayer {
                     val p = open.value.coerceIn(0f, 1f)
+                    alpha = if (full || inPip) 1f
+                    else 1f - (kotlin.math.abs(slide.floatValue) / (96.dp.toPx() * 3f)).coerceIn(0f, 1f) * (1f - p)
                     if (!full && !inPip && p < 0.999f) {
-                        shape = RoundedCornerShape((14f * (1f - p)).dp)
+                        shape = RoundedCornerShape((16f * (1f - p)).dp)
                         clip = true
-                        shadowElevation = 14.dp.toPx() * (1f - p)
                     }
                 }
                 .background(Color.Black)
                 .then(gestures)
         ) {
             PlayerScreen(session, data, collapse)
-            if (mode == WatchMode.MINI && !inPip) MiniControls(session, onClose)
+            // Over the picture while minimised, so a tap or swipe there acts like one on the bar.
+            if (mode == WatchMode.MINI && !inPip) Box(
+                Modifier.fillMaxSize()
+                    .pointerInput(session) { detectTapGestures(onTap = { session.mode = WatchMode.INLINE }) }
+                    .miniSwipe(session, slide, onClose)
+            )
         }
     }
 }
 
-/** Over the floating video: play / pause in the middle, ✕ top-right, a hairline of progress along the bottom. */
+/** Swipe sideways to dismiss the mini player; a short swipe springs back. */
+private fun Modifier.miniSwipe(key: Any, slide: MutableFloatState, onClose: () -> Unit): Modifier = pointerInput(key) {
+    detectHorizontalDragGestures(
+        onDragEnd = { if (kotlin.math.abs(slide.floatValue) > 96.dp.toPx()) onClose() else slide.floatValue = 0f },
+        onDragCancel = { slide.floatValue = 0f }
+    ) { change, dx -> change.consume(); slide.floatValue += dx }
+}
+
+/**
+ * The slim mini player, like a modern video app's: a glass bar with the picture (drawn by the player, placed over the
+ * left end) and, in the rest, the title with its episode, then play / pause and close. A hairline of progress runs along
+ * the bottom. Tap it to open the player, swipe it sideways to dismiss.
+ */
 @Composable
-private fun MiniControls(session: WatchSession, onClose: () -> Unit) {
+private fun MiniBar(
+    session: WatchSession, glass: com.raman.coverflix.ui.glass.backdrops.LayerBackdrop?, onClose: () -> Unit,
+    slide: MutableFloatState, modifier: Modifier
+) {
     val cs = MaterialTheme.colorScheme
     val prog by animateFloatAsState(session.progress, tween(450), label = "miniProg")
-    Box(Modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.3f)))
-        Box(
-            Modifier.align(Alignment.TopEnd).padding(6.dp).size(26.dp).bounceClick(onClose)
-                .clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)),
-            Alignment.Center
-        ) { Icon(Ti.X, "Close player", Modifier.size(15.dp), tint = Color.White) }
-        // TV: the mini player can't be tapped open, so it gets an expand button the remote can reach.
-        if (FlixLayout.isTv) Box(
-            Modifier.align(Alignment.TopStart).padding(6.dp).size(26.dp).bounceClick { session.mode = WatchMode.FULL }
-                .clip(CircleShape).background(Color.Black.copy(alpha = 0.55f)),
-            Alignment.Center
-        ) { Icon(Ti.Maximize, "Open player", Modifier.size(15.dp), tint = Color.White) }
-        val toggle: () -> Unit = {
-            val p = session.player
-            if (p != null) {
-                if (p.isPlaying) p.pause() else {
-                    if (p.playbackState == Player.STATE_ENDED) p.seekTo(0L)
-                    p.play()
-                }
+    val videoW = (MiniBarHeight - MiniBarPad * 2) * 16f / 9f
+    val dismissPx = with(LocalDensity.current) { 96.dp.toPx() }
+    val toggle: () -> Unit = {
+        val p = session.player
+        if (p != null) {
+            if (p.isPlaying) p.pause() else {
+                if (p.playbackState == Player.STATE_ENDED) p.seekTo(0L)
+                p.play()
             }
         }
-        Box(Modifier.align(Alignment.Center).size(44.dp).bounceClick(toggle).clip(CircleShape), Alignment.Center) {
-            if (session.buffering && !session.ready) FlixSpinner(Modifier.size(24.dp), Color.White, strokeWidth = 2.5.dp)
-            else Icon(if (session.playing) Ti.Pause else Ti.Play, if (session.playing) "Pause" else "Play", Modifier.size(34.dp), tint = Color.White)
+    }
+    val surface = if (glass != null) Modifier.topGlass(glass, MiniBarShape, tint = Color(0xFF121212).copy(alpha = 0.46f))
+        else Modifier.clip(MiniBarShape).background(Color(0xE61C1C1E))
+    Box(
+        modifier.fillMaxWidth().height(MiniBarHeight)
+            .graphicsLayer { translationX = slide.floatValue; alpha = alpha * (1f - (kotlin.math.abs(slide.floatValue) / (dismissPx * 3f)).coerceIn(0f, 1f)) }
+            .then(surface)
+            .border(0.75.dp, Color.White.copy(alpha = 0.14f), MiniBarShape)
+            .clickable { session.mode = WatchMode.INLINE }
+            .miniSwipe(session, slide, onClose)
+    ) {
+        Row(Modifier.fillMaxSize().padding(start = MiniBarPad + videoW + 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(
+                    session.title, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold
+                )
+                episodeCode(session.ctx)?.let {
+                    Text(it, color = Color.White.copy(alpha = 0.62f), maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.labelMedium)
+                }
+            }
+            Box(Modifier.size(44.dp).bounceClick(toggle).clip(CircleShape), Alignment.Center) {
+                if (session.buffering && !session.ready) FlixSpinner(Modifier.size(24.dp), Color.White, strokeWidth = 2.dp)
+                else Icon(if (session.playing) Ti.Pause else Ti.Play, if (session.playing) "Pause" else "Play", Modifier.size(24.dp), tint = Color.White)
+            }
+            Box(Modifier.size(44.dp).bounceClick(onClose).clip(CircleShape), Alignment.Center) {
+                Icon(Ti.X, "Close player", Modifier.size(24.dp), tint = Color.White)
+            }
         }
-        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().height(2.5.dp).background(Color.White.copy(alpha = 0.2f)))
-        Box(Modifier.align(Alignment.BottomStart).fillMaxWidth(prog.coerceIn(0f, 1f)).height(2.5.dp).background(cs.primary))
+        Box(Modifier.align(Alignment.BottomStart).padding(horizontal = 14.dp).fillMaxWidth().height(2.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.18f))) {
+            Box(Modifier.fillMaxWidth(prog.coerceIn(0f, 1f)).fillMaxHeight().background(cs.primary))
+        }
     }
 }
 
@@ -514,9 +530,18 @@ private fun WatchPage(
     val episodesIndex = 2 + (if (nextEp != null) 1 else 0) + (if (isShow) 1 else 0) +
         (if (overview.isNotBlank() || genres.isNotEmpty()) 1 else 0)
 
+    // Episode search and filters; a new season starts clean, on the range that holds what is playing.
+    val listed = eps?.shown.orEmpty()
+    val playingAt = listed.indexOfFirst { c != null && it.request.id == c.videoId }
+    val filter = rememberEpisodeFilter(Triple(eps?.selected, c?.title?.key, listed.isEmpty()), playingAt)
+    // Position stands in for the number where a list has none (or repeats them, as specials do).
+    val numbered = listed.all { it.number > 0 } && listed.map { it.number }.distinct().size == listed.size
+    val labels = listed.withIndex().associate { (i, e) -> e.request.id to (if (numbered) e.number else i + 1) }
+    val found = filter.arrange(listed, { labels[it.request.id] ?: it.number }, { it.name }, { it.filler })
+
     FlixLazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize().padding(top = topInset),
+        modifier = Modifier.fillMaxSize().padding(top = topInset).imePadding(),
         contentPadding = PaddingValues(bottom = navBottom + 36.dp)
     ) {
         // Title block.
@@ -545,13 +570,13 @@ private fun WatchPage(
                     }
                 }
                 Row(
-                    Modifier.padding(top = 12.dp).horizontalScroll(rememberScrollState()),
+                    Modifier.padding(top = 12.dp).bleedHorizontally(pad).horizontalScroll(rememberScrollState()).padding(horizontal = pad),
                     horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (live) WpTag("LIVE", null, accent = true)
                     if (session.videoHeight > 0) WpTag(qualityLabel(session.videoHeight), null, accent = true)
                     c?.source?.takeIf { it.isNotBlank() }?.let { WpTag(it, Ti.Server) }
-                    c?.language?.let { StreamLang.of(it) }?.takeIf { it != StreamLang.ANY }?.let { WpTag(it.label, Ti.Headphones) }
+                    c?.language?.let { StreamLang.of(it) }?.takeIf { it != StreamLang.ANY }?.let { WpTag(it.label, Ti.AudioTrack) }
                     if (session.failed) WpTag("Can’t play", Ti.InfoCircle, accent = true)
                 }
                 detail?.tagline?.takeIf { it.isNotBlank() }?.let {
@@ -572,9 +597,9 @@ private fun WatchPage(
                     pageScope.launch { runCatching { listState.animateScrollToItem(episodesIndex) } }
                 }
                 if (canSwitch) WpAction(Ti.Server, "Sources") { ask("SOURCES") }
-                WpAction(Ti.Headphones, "Audio") { ask("AUDIO") }
+                WpAction(Ti.AudioTrack, "Audio") { ask("AUDIO") }
                 WpAction(Ti.Captions, "Subtitles") { ask("SUBTITLES") }
-                WpAction(Ti.PlayerForward, "Speed") { ask("SPEED") }
+                WpAction(Ti.Gauge, "Speed") { ask("SPEED") }
                 WpAction(Ti.PictureInPicture, "Pop out") { ask("PIP") }
                 WpAction(Ti.Moon, "Sleep timer") { ask("SLEEP") }
                 if (canDownload) WpAction(Ti.Download, "Download") { c?.let { DownloadStore.start(context, it, session.nowUrl) } }
@@ -619,6 +644,25 @@ private fun WatchPage(
             }
         }
 
+        if (isShow) item {
+            Column(Modifier.fillMaxWidth()) {
+                Row(Modifier.padding(horizontal = pad, vertical = 10.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Auto-skip intros and outros", color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Skips by itself 3 seconds after the skip button appears", color = cs.onSurfaceVariant, fontSize = 12.sp)
+                    }
+                    FlixToggle(checked = PlayerPrefs.autoSkip, onCheckedChange = { PlayerPrefs.updateAutoSkip(it) })
+                }
+                Row(Modifier.padding(horizontal = pad, vertical = 10.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Skip filler episodes", color = cs.onSurface, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                        Text("Passes over anime filler when moving to the next episode", color = cs.onSurfaceVariant, fontSize = 12.sp)
+                    }
+                    FlixToggle(checked = PlayerPrefs.autoSkipFiller, onCheckedChange = { PlayerPrefs.updateAutoSkipFiller(it) })
+                }
+            }
+        }
+
         // The story.
         if (overview.isNotBlank() || genres.isNotEmpty()) item {
             var expanded by remember(t?.key) { mutableStateOf(false) }
@@ -632,7 +676,7 @@ private fun WatchPage(
                     maxLines = if (expanded) Int.MAX_VALUE else 4, overflow = TextOverflow.Ellipsis
                 )
                 if (genres.isNotEmpty()) Row(
-                    Modifier.padding(top = 10.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Modifier.padding(top = 10.dp).bleedHorizontally(18.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 18.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) { genres.forEach { WpTag(it, null) } }
                 if (overview.length > 180) Text(
                     if (expanded) "Show less" else "More", Modifier.padding(top = 8.dp), color = cs.onSurface,
@@ -647,12 +691,6 @@ private fun WatchPage(
                 Row(Modifier.padding(start = pad, end = pad, top = 8.dp).fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     SectionHeader("Episodes", Modifier.padding(top = 22.dp, bottom = 12.dp))
                     if (eps.shown.isNotEmpty()) Text("  ${eps.shown.size}", Modifier.padding(top = 10.dp), color = cs.onSurfaceVariant, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.weight(1f))
-                    if (eps.shown.isNotEmpty()) FlixChip(
-                        if (compact) "List" else "Compact", compact,
-                        { compact = !compact; saveCompactEpisodes(context, compact); FlixHaptics.perform(view, Haptic.TICK) },
-                        Modifier.padding(top = 10.dp)
-                    )
                 }
             }
             if (eps.tabs.isNotEmpty()) item {
@@ -663,6 +701,16 @@ private fun WatchPage(
                     items(eps.tabs) { tab -> PlChip(tab.name, tab.id == eps.selected, { eps.select(tab.id) }) }
                 }
             }
+            if (eps.shown.isNotEmpty()) item {
+                EpisodeBar(
+                    filter, found, compact,
+                    { compact = it; saveCompactEpisodes(context, it); FlixHaptics.perform(view, Haptic.TICK) },
+                    Modifier.padding(start = pad, end = pad, bottom = 10.dp), hasFiller = listed.any { it.filler }
+                )
+            }
+            if (eps.shown.isNotEmpty() && found.shown.isEmpty()) item {
+                Text("No episodes match.", Modifier.padding(horizontal = pad, vertical = 16.dp), color = cs.onSurfaceVariant, fontSize = 14.sp)
+            }
             if (eps.shown.isEmpty()) item {
                 Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), Alignment.Center) {
                     if (eps.loading) FlixSpinner(Modifier.size(30.dp), strokeWidth = 2.5.dp)
@@ -670,17 +718,11 @@ private fun WatchPage(
                 }
             } else if (compact) item {
                 // Numbered boxes; the one playing is filled with the accent colour.
-                val byNumber = eps.shown.filter { it.number > 0 }.distinctBy { it.number }
-                val current = byNumber.firstOrNull { c != null && it.request.id == c.videoId }?.number
-                if (byNumber.size == eps.shown.size) EpisodeGrid(
-                    byNumber.map { it.number }, current = current, box = 50.dp,
+                EpisodeGrid(
+                    found.shown.map { labels.getValue(it.request.id) }, current = labels[c?.videoId], box = 50.dp,
                     modifier = Modifier.padding(horizontal = pad, vertical = 4.dp)
-                ) { n -> byNumber.firstOrNull { it.number == n }?.let { e -> if (n != current) play(e) } }
-                else EpisodeGrid(
-                    eps.shown.indices.map { it + 1 }, current = eps.shown.indexOfFirst { c != null && it.request.id == c.videoId }.takeIf { it >= 0 }?.plus(1),
-                    box = 50.dp, modifier = Modifier.padding(horizontal = pad, vertical = 4.dp)
-                ) { n -> eps.shown.getOrNull(n - 1)?.let { e -> if (c == null || e.request.id != c.videoId) play(e) } }
-            } else items(eps.shown) { e ->
+                ) { n -> found.shown.firstOrNull { labels[it.request.id] == n }?.let { e -> if (c == null || e.request.id != c.videoId) play(e) } }
+            } else items(found.shown) { e ->
                 val now = c != null && e.request.id == c.videoId
                 WpEpisodeRow(e, now, t?.backdrop ?: t?.poster) { if (!now) play(e) }
             }

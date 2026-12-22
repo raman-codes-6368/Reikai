@@ -97,9 +97,9 @@ fun MangaTile(
 fun mangaGrid(): GridCells = if (FlixLayout.isTv) GridCells.Adaptive(150.dp) else GridCells.Fixed(MangaPrefs.columns.coerceIn(2, 6))
 
 @Composable
-fun ChipScroller(content: @Composable RowScope.() -> Unit) {
+fun ChipScroller(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     Row(
-        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = FlixDims.screenPad, vertical = 6.dp),
+        modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = FlixDims.screenPad, vertical = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), content = content
     )
 }

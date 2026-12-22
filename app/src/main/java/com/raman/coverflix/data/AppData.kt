@@ -77,6 +77,16 @@ private const val EPISODE_DONE_FRACTION = 0.80f
 /** …provided at least this fraction of it was actually played (so seeking to the end doesn't count). */
 private const val MIN_PLAYED_FRACTION = 0.25f
 
+/** Tab ids of the bottom navigation, in default order. Ids are stable; only the order and visibility are user-chosen. */
+val NAV_ALL = listOf(0, 1, 2, 3, 4)
+const val NAV_SETTINGS = 4
+
+private fun parseNavTabs(s: String): List<Int> {
+    val ids = s.split(',').mapNotNull { it.trim().toIntOrNull() }.filter { it in NAV_ALL }.distinct()
+    val withSettings = if (NAV_SETTINGS in ids) ids else ids + NAV_SETTINGS
+    return if (withSettings.size >= 2) withSettings else NAV_ALL
+}
+
 private class RowSpec(
     val name: String,
     val style: RowStyle = RowStyle.POSTER,
@@ -131,6 +141,8 @@ class AppData(private val prefs: Prefs) {
     val listStatus = mutableStateMapOf<String, ListStatus>().also { it.putAll(prefs.readListStatus()) }
     /** Title the "Add to my list" sheet is open for (any screen sets it; the app root shows the sheet). */
     var listTarget by mutableStateOf<Title?>(null)
+    /** An extra row for the list menu, e.g. "Remove from Continue watching". Cleared when the menu has closed. */
+    var listExtra by mutableStateOf<(() -> Unit)?>(null)
     val recent = mutableStateListOf<Title>().also { it.addAll(prefs.readTitles("recent")) }
     val addons = mutableStateListOf<Addon>().also { it.addAll(prefs.readAddons()) }
     val csRepos = mutableStateListOf<CsRepo>().also { it.addAll(prefs.readCsRepos()) }
@@ -224,7 +236,7 @@ class AppData(private val prefs: Prefs) {
         }
         val now = System.currentTimeMillis()
         val todo = specs.filter { s ->
-            force || animeRows[s.name] == null || now - (prefs.readRow("anime:${s.name}")?.first ?: 0L) > 3 * 60 * 60 * 1000L
+            feedShows("a", s.name) && (force || animeRows[s.name] == null || now - (prefs.readRow("anime:${s.name}")?.first ?: 0L) > 3 * 60 * 60 * 1000L)
         }
         animeRefreshing = force
         var done = false
@@ -522,6 +534,63 @@ class AppData(private val prefs: Prefs) {
     fun updateAutoFailover(v: Boolean) { autoFailover = v; prefs.autoFailover = v }
     fun updatePreferredQuality(v: Int) { preferredQuality = v; prefs.preferredQuality = v; clearStreamCache() }
     fun updateAutoTorrents(v: Boolean) { autoTorrents = v; prefs.autoTorrents = v; clearStreamCache() }
+
+    // ── Bottom navigation: style, which tabs show and in what order (tab ids, see [NAV_ALL]) ──
+    var navStyle by mutableStateOf(prefs.navStyle)
+        private set
+    val navTabs = mutableStateListOf<Int>().also { it.addAll(parseNavTabs(prefs.navTabs)) }
+
+    fun updateNavStyle(v: String) { navStyle = v; prefs.navStyle = v }
+
+    /** Settings (id 4) can never be hidden, otherwise this page would be unreachable; at least two tabs always remain. */
+    fun updateNavTabs(list: List<Int>) {
+        val clean = list.filter { it in NAV_ALL }.distinct().let { if (NAV_SETTINGS in it) it else it + NAV_SETTINGS }
+        val final = if (clean.size >= 2) clean else NAV_ALL
+        navTabs.clear(); navTabs.addAll(final)
+        prefs.navTabs = final.joinToString(",")
+    }
+
+    // ── Feed customisation (catalogues): rows can be hidden and reordered per feed ("m" Movies, "a" Anime) ──
+    val feedHidden = mutableStateListOf<String>().also { it.addAll(prefs.readFeedHidden()) }
+    private val feedOrder = mutableStateMapOf<String, List<String>>().also { m -> listOf("m", "a").forEach { f -> m[f] = prefs.readFeedOrder(f) } }
+    /** Bumped whenever the feed layout changes, so the feeds can load a row that was just switched back on. */
+    var feedVersion by mutableIntStateOf(0)
+        private set
+
+    fun feedShows(feed: String, name: String) = "$feed:$name" !in feedHidden
+
+    fun setFeedShown(feed: String, name: String, shown: Boolean) {
+        val k = "$feed:$name"
+        if (shown) feedHidden.remove(k) else if (k !in feedHidden) feedHidden.add(k)
+        prefs.writeFeedHidden(feedHidden.toList())
+        if (shown) { if (feed == "a") animeLoaded = false else loadedFor = null }
+        feedVersion++
+    }
+
+    /** [names] in the viewer's order (rows they never moved keep the default order after the ones they did). */
+    fun feedOrdered(feed: String, names: List<String>): List<String> {
+        val custom = feedOrder[feed].orEmpty()
+        if (custom.isEmpty()) return names
+        val set = names.toHashSet()
+        return custom.filter { it in set } + names.filter { it !in custom }
+    }
+
+    fun setFeedOrder(feed: String, list: List<String>) {
+        feedOrder[feed] = list
+        prefs.writeFeedOrder(feed, list)
+        feedVersion++
+    }
+
+    fun resetFeed(feed: String) {
+        feedHidden.removeAll { it.startsWith("$feed:") }
+        prefs.writeFeedHidden(feedHidden.toList())
+        setFeedOrder(feed, emptyList())
+        if (feed == "a") animeLoaded = false else loadedFor = null
+    }
+
+    /** Names of the Movies catalogues (TMDB / Cinemeta / addon rows) without loading any of them. */
+    fun movieCatalogNames(): List<String> = buildSpecs().filter { it.style != RowStyle.HERO }.map { it.name }
+    fun animeCatalogNames(): List<String> = Feeds.animeRows().map { it.name }
 
     val rankOpts: RankOpts get() = RankOpts(preferredQuality, autoTorrents)
 
@@ -998,6 +1067,7 @@ class AppData(private val prefs: Prefs) {
             coroutineScope {
                 specs.map { spec ->
                     async {
+                        if (!feedShows("m", spec.name)) return@async
                         val cachedAt = prefs.readRow(spec.name)?.first ?: 0L
                         val fresh = System.currentTimeMillis() - cachedAt < 3 * 60 * 60 * 1000L
                         if (!force && fresh && rows[spec.name] != null) return@async

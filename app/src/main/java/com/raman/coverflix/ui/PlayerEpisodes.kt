@@ -61,7 +61,11 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 
-internal data class PlayerEpisode(val name: String, val still: String?, val code: String, val request: StreamReq, val number: Int = 0)
+internal data class PlayerEpisode(
+    val name: String, val still: String?, val code: String, val request: StreamReq, val number: Int = 0,
+    /** Anime filler episode (from the episode catalogues). */
+    val filler: Boolean = false
+)
 
 internal data class EpisodeTab(val id: Int, val name: String)
 
@@ -76,6 +80,22 @@ internal class PlayerEpisodes(
     private fun index(videoId: String) = order.indexOfFirst { it.request.id == videoId }
     fun previous(videoId: String): PlayerEpisode? = index(videoId).let { if (it > 0) order[it - 1] else null }
     fun next(videoId: String): PlayerEpisode? = index(videoId).let { if (it >= 0) order.getOrNull(it + 1) else null }
+
+    /** Whether this episode is marked filler. */
+    fun isFiller(videoId: String): Boolean = order.getOrNull(index(videoId))?.filler == true
+
+    /**
+     * The episode to move on to, and how many filler episodes were passed over to get there. With [skipFiller] the next
+     * canon episode wins; when only filler is left there is no next episode (null).
+     */
+    fun nextPlayable(videoId: String, skipFiller: Boolean): Pair<PlayerEpisode?, Int> {
+        val i = index(videoId)
+        if (i < 0) return null to 0
+        if (!skipFiller) return order.getOrNull(i + 1) to 0
+        val rest = order.drop(i + 1)
+        val pick = rest.indexOfFirst { !it.filler }
+        return if (pick < 0) null to 0 else rest[pick] to pick
+    }
 }
 
 private val NoEpisodes = PlayerEpisodes(emptyList(), 0, emptyList(), emptyList(), false) {}
@@ -98,7 +118,7 @@ internal fun rememberPlayerEpisodes(ctx: PlayCtx?, data: AppData): PlayerEpisode
                         val label = listOfNotNull(prefix, state.labelOf(id), "E${e.number}").joinToString(" · ")
                         PlayerEpisode(
                             e.title ?: "Episode ${e.number}", e.still, "E${e.number}",
-                            StreamReq("anime", e.videoId, label, e.number, entry.toTitle()), e.number
+                            StreamReq("anime", e.videoId, label, e.number, entry.toTitle()), e.number, e.filler
                         )
                     }
                 }
@@ -186,7 +206,7 @@ internal fun EpisodeBrowser(
                 PlIconButton(Ti.X, "Close", onClose)
             }
             if (episodes.tabs.isNotEmpty()) LazyRow(
-                Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Modifier.padding(bottom = 8.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(episodes.tabs) { tab -> PlChip(tab.name, tab.id == episodes.selected, { episodes.select(tab.id) }) }
             }
@@ -220,7 +240,10 @@ internal fun EpisodeBrowser(
                                 }
                             }
                             Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                                Text(if (now) "${e.code}  •  NOW PLAYING" else e.code, color = if (now) cs.primary else PlSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(if (now) "${e.code}  •  NOW PLAYING" else e.code, color = if (now) cs.primary else PlSecondary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                    if (e.filler) FillerBadge(compact = true)
+                                }
                                 Text(e.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                             }
                             if (!now) Icon(Ti.Play, null, Modifier.height(18.dp).width(18.dp), tint = Color.White)

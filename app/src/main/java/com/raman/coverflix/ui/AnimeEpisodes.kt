@@ -62,8 +62,6 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
-private const val BLOCK = 100
-
 /**
  * Everything the anime page knows about one franchise: its seasons (AniList entries joined by prequel / sequel),
  * their picker names, and the episode rows of every season looked at so far.
@@ -199,17 +197,14 @@ fun AnimeSeasonsSection(
     val ctx = LocalContext.current
     val entry = s.selected ?: return
     val all = s.episodesOf(entry.id)
-    var newestFirst by remember(entry.id) { mutableStateOf(false) }
-    var block by remember(entry.id) { mutableIntStateOf(0) }
-    val ordered = if (newestFirst) all.asReversed() else all
-    val blocks = ordered.chunked(BLOCK)
-    val safeBlock = block.coerceIn(0, (blocks.size - 1).coerceAtLeast(0))
-    val shown = blocks.getOrNull(safeBlock).orEmpty()
+    val filter = rememberEpisodeFilter(entry.id)
+    val view = filter.arrange(all, { it.number }, { it.title }, { it.filler })
+    val shown = view.shown
 
     SectionHeader("Episodes", Modifier.padding(top = 30.dp, bottom = 12.dp))
 
     if (s.chain.size > 1) {
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        LazyRow(Modifier.bleedHorizontally(20.dp), contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             items(s.chain.distinctBy { it.id }, key = { it.id }) { season ->
                 SeasonChip(
                     label = s.labelOf(season.id) ?: season.displayName,
@@ -232,14 +227,10 @@ fun AnimeSeasonsSection(
 
     var compact by remember { mutableStateOf(compactEpisodes(ctx)) }
     if (all.isNotEmpty()) {
-        LazyRow(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            item { FlixChip(if (compact) "List view" else "Compact view", compact, { compact = !compact; saveCompactEpisodes(ctx, compact) }) }
-            item { FlixChip(if (newestFirst) "Newest first" else "Oldest first", false, { newestFirst = !newestFirst; block = 0 }) }
-            if (blocks.size > 1) items(blocks.size) { i ->
-                val b = blocks[i]
-                FlixChip("${b.first().number} – ${b.last().number}", i == safeBlock, { block = i })
-            }
-        }
+        EpisodeBar(
+            filter, view, compact, { compact = it; saveCompactEpisodes(ctx, it) },
+            Modifier.padding(top = 12.dp), hasFiller = all.any { it.filler }
+        )
     }
 
     when {
@@ -248,6 +239,7 @@ fun AnimeSeasonsSection(
             if (ep.unaired) Toast.makeText(ctx, "Episode $n hasn't aired yet", Toast.LENGTH_SHORT).show() else onEpisode(entry, ep)
         }
         s.isLoading(entry.id) -> Loading()
+        shown.isEmpty() && all.isNotEmpty() -> Note("No episodes match.")
         shown.isNotEmpty() -> Column(Modifier.padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             shown.forEach { ep ->
                 EpisodeRow(ep) {
@@ -271,7 +263,7 @@ fun AnimeSeasonsSection(
         }) {
             SectionRow(
                 "Movies, OVAs & more", titles, onOpen,
-                isSaved = { data.isWatched(it) }, onToggle = { data.toggleWatch(it) }
+                isSaved = { data.isWatched(it) }, onToggle = { data.listTarget = it }
             )
         }
     }
@@ -331,11 +323,13 @@ private fun EpisodeRow(ep: AnimeEp, onClick: () -> Unit) {
             val sub = listOfNotNull(
                 "Episode ${ep.number}".takeIf { ep.title != null },
                 dayLabel(ep.airDate),
-                "Filler".takeIf { ep.filler },
                 "Recap".takeIf { ep.recap },
                 "Not aired yet".takeIf { ep.unaired }
             ).joinToString(" • ")
-            if (sub.isNotEmpty()) Text(sub, color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (sub.isNotEmpty() || ep.filler) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (ep.filler) FillerBadge(compact = true)
+                if (sub.isNotEmpty()) Text(sub, Modifier.weight(1f, fill = false), color = cs.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
         Box(Modifier.size(38.dp).clip(RoundedCornerShape(50)).background(cs.surfaceContainerHighest), Alignment.Center) {
             Icon(if (ep.unaired) Ti.Clock else Ti.Play, null, Modifier.size(20.dp), tint = cs.onSurface)

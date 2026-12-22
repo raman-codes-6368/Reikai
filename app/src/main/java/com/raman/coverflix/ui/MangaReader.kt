@@ -693,7 +693,7 @@ private fun ChapterReader(m: Manga, chapter: MChapter, startAtEnd: Boolean, onBa
                     }
                 }
                 Text("Page ${current + 1} of ${list.size}", Modifier.align(Alignment.CenterHorizontally), style = MaterialTheme.typography.labelMedium)
-                ChipScroller {
+                ChipScroller(Modifier.bleedHorizontally(12.dp)) {
                     FlixChip(mode.label, false, {
                         val n = ReadingMode.entries[(mode.ordinal + 1) % ReadingMode.entries.size]
                         MangaStore.update(key) { it.copy(readingMode = n.name) }

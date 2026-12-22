@@ -86,7 +86,7 @@ fun ScheduleScreen(data: AppData, onBack: () -> Unit, onOpen: (Title) -> Unit) {
     val listState = rememberLazyListState()
     LaunchedEffect(selected) { listState.scrollToItem(0) }
 
-    Column(Modifier.fillMaxSize().background(cs.background).statusBarsPadding()) {
+    BlurHeaderScaffold(header = {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             GlassIconButton(Ti.ArrowLeft, "Back", onBack)
             Column(Modifier.padding(start = 12.dp)) {
@@ -94,7 +94,7 @@ fun ScheduleScreen(data: AppData, onBack: () -> Unit, onOpen: (Title) -> Unit) {
                 Text("Times shown in your timezone", color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
         }
-        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        LazyRow(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             items(days.size) { i ->
                 val d = days[i]
                 val on = selected == i
@@ -109,6 +109,7 @@ fun ScheduleScreen(data: AppData, onBack: () -> Unit, onOpen: (Title) -> Unit) {
                 }
             }
         }
+    }) { top ->
         Box(Modifier.fillMaxSize()) {
             when {
                 items == null -> FlixSpinner(Modifier.align(Alignment.Center).size(32.dp))
@@ -121,8 +122,8 @@ fun ScheduleScreen(data: AppData, onBack: () -> Unit, onOpen: (Title) -> Unit) {
                     val groups = shown.distinctBy { "${it.title.id}-${it.episode}" }
                         .groupBy { Instant.ofEpochSecond(it.airingAt).atZone(zone).hour }
                     FlixLazyColumn(
-                        state = listState, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 32.dp),
-                        modifier = Modifier.fillMaxSize().navigationBarsPadding()
+                        state = listState, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 64.dp),
+                        modifier = Modifier.fillMaxSize()
                     ) {
                         groups.forEach { (hour, list) ->
                             item(key = "h$hour") {

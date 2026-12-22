@@ -268,10 +268,10 @@ private fun LanguageStep() {
 
 @Composable
 private fun LayoutStep() {
-    val device = if (FlixLayout.detectedTv) "TV" else "Mobile"
+    val device = if (FlixLayout.detectedTv) "TV" else "Phone"
     StepPage("Choose a layout", "Pick how you will control the app.") {
         DialogOption(
-            "Mobile", FlixLayout.mode == LayoutMode.MOBILE, { FlixLayout.choose(LayoutMode.MOBILE) },
+            "Phone", FlixLayout.mode == LayoutMode.MOBILE, { FlixLayout.choose(LayoutMode.MOBILE) },
             subtitle = "Touch controls and a bottom bar", icon = Ti.DeviceMobile
         )
         DialogOption(
@@ -365,7 +365,7 @@ private fun TourStep(hero: ImageVector, title: String, vararg points: Pair<Image
             Modifier.align(Alignment.CenterHorizontally).size(108.dp).clip(RoundedCornerShape(32.dp))
                 .background(cs.primary.copy(alpha = 0.16f)),
             Alignment.Center
-        ) { Icon(hero, null, Modifier.size(50.dp), tint = cs.primary) }
+        ) { Icon(hero, null, Modifier.size(40.dp), tint = cs.primary) }
         Spacer(Modifier.height(20.dp))
         points.forEach { (icon, text) ->
             Row(

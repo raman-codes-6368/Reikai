@@ -22,9 +22,7 @@ import kotlinx.coroutines.withContext
 @Composable
 private fun <T> Choice(title: String, options: List<T>, selected: T, label: (T) -> String, onPick: (T) -> Unit) {
     Text(title, Modifier.padding(top = 12.dp, bottom = 8.dp), fontWeight = FontWeight.Bold)
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        options.forEach { o -> FlixChip(label(o), o == selected, { onPick(o) }) }
-    }
+    ChoiceField(title, options.map { it to label(it) }, selected, Modifier, onPick)
 }
 
 @Composable

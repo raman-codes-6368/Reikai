@@ -1,5 +1,7 @@
 package com.raman.coverflix.ui
 
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.WindowInsets
@@ -56,18 +58,14 @@ fun DownloadsScreen(onBack: (() -> Unit)?, onPlay: (String, String, PlayCtx?) ->
     val list = items
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val status = androidx.compose.foundation.layout.WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val topGlass = rememberTopBackdrop()
+    val haze = remember { HazeState() }
     Box(Modifier.fillMaxSize().background(cs.background)) {
         FlixLazyColumn(
-            Modifier.fillMaxSize(), state = listState,
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = status + if (onBack == null) 66.dp else 8.dp, bottom = 120.dp),
+            Modifier.fillMaxSize().recordTopBackdrop(topGlass).hazeSource(haze), state = listState,
+            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = status + 66.dp, bottom = 120.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            if (onBack != null) item(key = "header") {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    GlassIconButton(Ti.ArrowLeft, "Back", onBack, solid = 1f)
-                    Text("Downloads", Modifier.padding(start = 14.dp), color = cs.onSurface, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold)
-                }
-            }
             item(key = "folder") {
                 Box(Modifier.flixCard()) {
                     DialogOption(
@@ -83,17 +81,28 @@ fun DownloadsScreen(onBack: (() -> Unit)?, onPlay: (String, String, PlayCtx?) ->
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
                 ) {
                     Box(Modifier.size(84.dp).clip(CircleShape).background(cs.primary.copy(alpha = 0.12f)), Alignment.Center) {
-                        Icon(Ti.Download, null, Modifier.size(36.dp), tint = cs.primary)
+                        Icon(Ti.Download, null, Modifier.size(24.dp), tint = cs.primary)
                     }
                     Text("No downloads yet", Modifier.padding(top = 20.dp), color = cs.onSurface, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text("Titles you download will appear here.", Modifier.padding(top = 6.dp), color = cs.mutedText, style = MaterialTheme.typography.bodyMedium, textAlign = TextAlign.Center)
                 }
             }
         }
-        ProgressiveBlurEdge(top = true, height = 100.dp, modifier = Modifier.align(Alignment.TopCenter), alpha = {
-            if (listState.firstVisibleItemIndex > 0) 1f else (listState.firstVisibleItemScrollOffset / 120f).coerceIn(0f, 1f)
+        TopBlur(haze, androidx.compose.foundation.layout.WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 68.dp, Modifier.align(Alignment.TopCenter), alpha = {
+            if (onBack != null || listState.firstVisibleItemIndex > 0) 1f else (listState.firstVisibleItemScrollOffset / 120f).coerceIn(0f, 1f)
         })
-        if (onBack == null) FlixTopBar("Downloads", 1f, scrollPx = { if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else Int.MAX_VALUE / 2 })
+        if (onBack != null) androidx.compose.runtime.CompositionLocalProvider(LocalTopBackdrop provides topGlass) {
+            Row(
+                Modifier.align(Alignment.TopStart).fillMaxWidth().padding(top = status).padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                GlassIconButton(Ti.ArrowLeft, "Back", onBack)
+                Text("Downloads", Modifier.padding(start = 14.dp), color = cs.onSurface, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            }
+        }
+        if (onBack == null) androidx.compose.runtime.CompositionLocalProvider(LocalTopBackdrop provides topGlass) {
+            FlixTopBar("Downloads", 1f, scrollPx = { if (listState.firstVisibleItemIndex == 0) listState.firstVisibleItemScrollOffset else Int.MAX_VALUE / 2 })
+        }
     }
 }
 

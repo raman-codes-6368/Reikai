@@ -60,9 +60,33 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import com.raman.coverflix.data.SubtitleTrack
 import com.raman.coverflix.data.Title
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.foundation.layout.fillMaxSize
+
+/**
+ * Feeds the live source search into [onList] without hammering the UI. Every source that answers used to re-sort the whole
+ * list on the main thread (compiling the language regexes once per stream) and recompose the screen, many times a second
+ * while the sheet was still sliding in: that was the jitter. Now the sort runs on a background thread with the title's
+ * pattern compiled once, duplicates are dropped (so list keys are stable) and the UI takes at most one update per ~220 ms,
+ * always ending on the final list.
+ */
+private suspend fun collectStreams(
+    data: AppData, req: StreamReq, title: Title, lang: StreamLang, onList: (List<Stream>) -> Unit
+) {
+    // Nothing is hidden: streams tagged with the chosen language come first, the rest (often untagged) follow.
+    val match = lang.matcher(title.name, title.kind == Kind.ANIME || req.type == "anime")
+    data.streamsFlow(req.type, req.id, title, req.episode)
+        .map { all -> all.distinctBy { it.addon + "\u0000" + it.url }.sortedByDescending(match) }
+        .flowOn(Dispatchers.Default)
+        .conflate()
+        .collect { sorted -> onList(sorted); delay(220) }
+}
 
 /**
  * Full-screen stream picker: dimmed artwork behind, the title's logo art up top, source and quality
@@ -138,10 +162,7 @@ private fun StreamsFullScreen(
             // Nothing playable, or the viewer asked to choose: show the list (the search so far is cached, so it carries on).
             manual = true
         }
-        data.streamsFlow(req.type, req.id, title, req.episode).collect { all ->
-            // Nothing is hidden: streams tagged with the chosen language come first, the rest (often untagged) follow.
-            streams = all.sortedByDescending { lang.matches(it, title.name, title.kind == Kind.ANIME || req.type == "anime") }
-        }
+        collectStreams(data, req, title, lang) { streams = it }
         done = true
     }
     LaunchedEffect(title.key, data.tmdbKey) {
@@ -150,13 +171,14 @@ private fun StreamsFullScreen(
         }
     }
 
-    val buckets = streams.map { qualityBucket(it.quality) }.distinct().sortedDescending()
-    val addons = streams.map { it.addon }.distinct()
-    val shown = streams.filter {
-        (qFilter == null || qualityBucket(it.quality) == qFilter) && (srcFilter == null || it.addon == srcFilter)
+    // Derived once per change, not on every recomposition.
+    val buckets = remember(streams) { streams.map { qualityBucket(it.quality) }.distinct().sortedDescending() }
+    val addons = remember(streams) { streams.map { it.addon }.distinct() }
+    val shown = remember(streams, qFilter, srcFilter) {
+        streams.filter { (qFilter == null || qualityBucket(it.quality) == qFilter) && (srcFilter == null || it.addon == srcFilter) }
     }
-    val best = streams.firstOrNull { !it.external } ?: streams.firstOrNull()
-    val groups = shown.groupBy { it.addon }
+    val best = remember(streams) { streams.firstOrNull { !it.external } ?: streams.firstOrNull() }
+    val groups = remember(shown) { shown.groupBy { it.addon } }
     val episodeLabel = req.label.substringAfter(" · ", "").takeIf { it.isNotBlank() }
     val art = title.backdrop ?: title.poster
 
@@ -266,7 +288,7 @@ private fun StreamsFullScreen(
                                 Text("  ${list.size}", color = cs.mutedText, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Light)
                             }
                         }
-                        items(list.size, key = { "s:$addon:$it:${list[it].url}" }) { i ->
+                        items(list.size, key = { "s:$addon:${list[it].url}" }) { i ->
                             val st = list[i]
                             StreamCard(st, best = st === best && qFilter == null && srcFilter == null, current = false) { onPick(st, subs) }
                         }
@@ -305,21 +327,21 @@ fun StreamPickerContent(
     var srcFilter by remember(req) { mutableStateOf<String?>(null) }
 
     LaunchedEffect(req) {
+        // Let the panel finish sliding in before any work starts: results landing mid-animation is what made opening
+        // Sources in the player and on the watch page stutter.
+        delay(260)
         launch { subs = runCatching { data.subtitlesFor(req.type, req.id) }.getOrDefault(emptyList()) }
-        data.streamsFlow(req.type, req.id, title, req.episode).collect { all ->
-            // Nothing is hidden: streams tagged with the chosen language come first, the rest (often untagged) follow.
-            streams = all.sortedByDescending { lang.matches(it, title.name, title.kind == Kind.ANIME || req.type == "anime") }
-        }
+        collectStreams(data, req, title, lang) { streams = it }
         done = true
     }
 
-    val buckets = streams.map { qualityBucket(it.quality) }.distinct().sortedDescending()
-    val addons = streams.map { it.addon }.distinct()
-    val shown = streams.filter {
-        (qFilter == null || qualityBucket(it.quality) == qFilter) && (srcFilter == null || it.addon == srcFilter)
+    val buckets = remember(streams) { streams.map { qualityBucket(it.quality) }.distinct().sortedDescending() }
+    val addons = remember(streams) { streams.map { it.addon }.distinct() }
+    val shown = remember(streams, qFilter, srcFilter) {
+        streams.filter { (qFilter == null || qualityBucket(it.quality) == qFilter) && (srcFilter == null || it.addon == srcFilter) }
     }
     // The list is already ranked best-first (StreamRank); the first playable one is the "best match".
-    val best = streams.firstOrNull { !it.external } ?: streams.firstOrNull()
+    val best = remember(streams) { streams.firstOrNull { !it.external } ?: streams.firstOrNull() }
 
     Column(modifier) {
         // Header: title, muted subtitle, live count, close.
@@ -362,7 +384,7 @@ fun StreamPickerContent(
                 contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                items(shown) { st ->
+                items(shown, key = { it.addon + "\u0000" + it.url }) { st ->
                     StreamCard(st, best = st === best && qFilter == null && srcFilter == null, current = st.url == currentUrl) { onPick(st, subs) }
                 }
                 if (!done) item {
@@ -381,7 +403,7 @@ private fun EmptyStreams(head: String, body: String) {
     val cs = MaterialTheme.colorScheme
     Column(Modifier.fillMaxWidth().padding(horizontal = 28.dp, vertical = 32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(56.dp).clip(CircleShape).background(cs.primary.copy(alpha = 0.16f)), Alignment.Center) {
-            Icon(Ti.Server, null, Modifier.size(26.dp), tint = cs.primary)
+            Icon(Ti.Server, null, Modifier.size(24.dp), tint = cs.primary)
         }
         Text(head, Modifier.padding(top = 14.dp), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
         Text(body, Modifier.padding(top = 6.dp), color = cs.onSurfaceVariant, textAlign = TextAlign.Center, style = MaterialTheme.typography.bodyMedium)
@@ -442,33 +464,48 @@ private fun badgeLabel(q: Int): String = when (val b = qualityBucket(q)) {
 private val SizeRx = Regex("""(\d+(?:\.\d+)?)\s?(GB|MB|GiB|MiB)""", RegexOption.IGNORE_CASE)
 private val SeedRx = Regex("""(?:👤|seeders?\s*:?|seeds?\s*:?)\s*(\d+)""", RegexOption.IGNORE_CASE)
 
+// Compiled once: metaOf runs for every stream card, and building ~15 patterns per card is real work on a long list.
+private fun ciRegex(p: String) = Regex(p, RegexOption.IGNORE_CASE)
+private val DolbyRx = ciRegex("""dolby[\s.-]?vision|\bDV\b|\bDoVi\b""")
+private val Hdr10PlusRx = ciRegex("""HDR10\+""")
+private val HdrRx = ciRegex("""\bHDR""")
+private val Av1Rx = ciRegex("""\bAV1\b""")
+private val HevcRx = ciRegex("""HEVC|x265|H\.?265""")
+private val AvcRx = ciRegex("""AVC|x264|H\.?264""")
+private val AtmosRx = ciRegex("""atmos""")
+private val Surround51Rx = ciRegex("""DDP?\s?5\.1|5\.1|EAC3|DTS""")
+private val RemuxRx = ciRegex("""remux""")
+private val BluRayRx = ciRegex("""blu-?ray|bdrip|brrip""")
+private val WebRx = ciRegex("""web-?dl|webrip""")
+private val CamRx = ciRegex("""\bCAM\b|\bHDCAM\b|\bTS\b|telesync""")
+private val MultiAudioRx = ciRegex("""multi[\s.-]?(audio|sub)|dual[\s.-]?audio""")
+
 /** Small facts pulled from the addon's free-form text: size, seeders, HDR, codec, audio, source. */
 private fun metaOf(s: Stream): List<String> {
     val t = "${s.name}\n${s.title}"
     val out = ArrayList<String>()
     SizeRx.find(t)?.let { out += "${it.groupValues[1]} ${it.groupValues[2].uppercase().replace("IB", "B")}" }
     if (s.torrent) SeedRx.find(t)?.let { out += "${it.groupValues[1]} seeds" }
-    fun has(rx: String) = Regex(rx, RegexOption.IGNORE_CASE).containsMatchIn(t)
     when {
-        has("""dolby[\s.-]?vision|\bDV\b|\bDoVi\b""") -> out += "Dolby Vision"
-        has("""HDR10\+""") -> out += "HDR10+"
-        has("""\bHDR""") -> out += "HDR"
+        DolbyRx.containsMatchIn(t) -> out += "Dolby Vision"
+        Hdr10PlusRx.containsMatchIn(t) -> out += "HDR10+"
+        HdrRx.containsMatchIn(t) -> out += "HDR"
     }
     when {
-        has("""\bAV1\b""") -> out += "AV1"
-        has("""HEVC|x265|H\.?265""") -> out += "HEVC"
-        has("""AVC|x264|H\.?264""") -> out += "H.264"
+        Av1Rx.containsMatchIn(t) -> out += "AV1"
+        HevcRx.containsMatchIn(t) -> out += "HEVC"
+        AvcRx.containsMatchIn(t) -> out += "H.264"
     }
     when {
-        has("""atmos""") -> out += "Atmos"
-        has("""DDP?\s?5\.1|5\.1|EAC3|DTS""") -> out += "5.1"
+        AtmosRx.containsMatchIn(t) -> out += "Atmos"
+        Surround51Rx.containsMatchIn(t) -> out += "5.1"
     }
     when {
-        has("""remux""") -> out += "Remux"
-        has("""blu-?ray|bdrip|brrip""") -> out += "BluRay"
-        has("""web-?dl|webrip""") -> out += "WEB"
-        has("""\bCAM\b|\bHDCAM\b|\bTS\b|telesync""") -> out += "CAM"
+        RemuxRx.containsMatchIn(t) -> out += "Remux"
+        BluRayRx.containsMatchIn(t) -> out += "BluRay"
+        WebRx.containsMatchIn(t) -> out += "WEB"
+        CamRx.containsMatchIn(t) -> out += "CAM"
     }
-    if (has("""multi[\s.-]?(audio|sub)|dual[\s.-]?audio""")) out += "Multi-audio"
+    if (MultiAudioRx.containsMatchIn(t)) out += "Multi-audio"
     return out.distinct().take(6)
 }

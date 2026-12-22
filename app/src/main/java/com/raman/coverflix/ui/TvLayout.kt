@@ -72,7 +72,7 @@ import kotlin.math.abs
  * order, because cheap set-top boxes often ship a handheld AOSP image that reports UI_MODE_TYPE_NORMAL.
  */
 
-enum class LayoutMode(val label: String) { AUTO("Auto"), MOBILE("Mobile"), TV("TV") }
+enum class LayoutMode(val label: String) { AUTO("Auto"), MOBILE("Phone"), TV("TV") }
 
 /** Which fact made the device look like a television, for the "Detected" hint. */
 enum class TvSignal(val label: String) {
@@ -123,7 +123,7 @@ object FlixLayout {
 
     /** Short status for settings rows, e.g. "Auto · TV". */
     val summary: String
-        get() = if (mode == LayoutMode.AUTO) "Auto · ${if (detectedTv) "TV" else "Mobile"}" else mode.label
+        get() = if (mode == LayoutMode.AUTO) "Auto · ${if (detectedTv) "TV" else "Phone"}" else mode.label
 }
 
 fun detectTv(context: Context, leanbackSeen: Boolean): TvSignal? = runCatching {
@@ -247,15 +247,23 @@ fun LayoutPickerDialog(onDone: () -> Unit) {
     }
 }
 
-/** Settings row: Auto / Mobile / TV chips. */
+/** Settings row: Auto / Phone / TV. A glass drop-down on touch; chips on TV, where a remote has no finger to drop it from. */
 @Composable
 fun LayoutModeChips(modifier: Modifier = Modifier) {
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        LayoutMode.entries.forEach { m ->
-            val label = if (m == LayoutMode.AUTO) "Auto (${if (FlixLayout.detectedTv) "TV" else "Mobile"})" else m.label
-            FlixChip(label, FlixLayout.mode == m, { FlixLayout.choose(m) }, Modifier.weight(1f))
+    val autoLabel = "Auto (${if (FlixLayout.detectedTv) "TV" else "Phone"})"
+    fun label(m: LayoutMode) = if (m == LayoutMode.AUTO) autoLabel else m.label
+    if (FlixLayout.isTv) {
+        Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LayoutMode.entries.forEach { m -> FlixChip(label(m), FlixLayout.mode == m, { FlixLayout.choose(m) }, Modifier.weight(1f)) }
         }
+        return
     }
+    val icons = mapOf(LayoutMode.AUTO to Ti.Adjustments, LayoutMode.MOBILE to Ti.DeviceMobile, LayoutMode.TV to Ti.DeviceTv)
+    DropdownField(
+        label(FlixLayout.mode),
+        DropMenu("Interface", LayoutMode.entries.map { m -> DropItem(label(m), icons[m], FlixLayout.mode == m) { FlixLayout.choose(m) } }),
+        modifier, icon = icons[FlixLayout.mode]
+    )
 }
 
 // ───────────────────────────── D-pad focus between screen layers ─────────────────────────────

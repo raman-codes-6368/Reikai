@@ -40,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.text.Cue
+import com.raman.coverflix.data.OpenSubtitles
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -226,7 +227,23 @@ private fun FontPicker() {
 
 /** The settings page is the same editor the player's panel shows. */
 internal fun androidx.compose.foundation.lazy.LazyListScope.subtitleSettingsItems() {
+    item { SubtitleDefaults() }
     item { SubtitleStyleControls() }
+}
+
+/** Which subtitles every video starts with. */
+@Composable
+private fun SubtitleDefaults() {
+    val p = PlayerPrefs
+    val choices = listOf("auto" to "Automatic", "off" to "Off") +
+        OpenSubtitles.commonLanguages.map { it to OpenSubtitles.languageName(it) }
+    Column(Modifier.fillMaxWidth().flixCard().padding(horizontal = 16.dp, vertical = 12.dp)) {
+        Text("Default subtitles", fontWeight = FontWeight.Bold)
+        ChoiceField("Default subtitles", choices, p.subDefault, Modifier.padding(top = 8.dp, bottom = 4.dp)) { p.updateSubDefault(it) }
+        if (p.subDefault != "auto" && p.subDefault != "off") SwitchRow(
+            "Get missing subtitles online", "When a stream has none in this language.", p.subAutoOnline
+        ) { p.updateSubAutoOnline(it) }
+    }
 }
 
 /** Everything about the subtitle look, with a live preview. Changes are saved at once. */

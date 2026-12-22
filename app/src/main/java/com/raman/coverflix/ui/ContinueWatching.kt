@@ -85,7 +85,7 @@ fun ContinueRow(items: List<ContinueItem>, data: AppData, scope: ContinueScope, 
             items(items, key = { it.title.key }) { c ->
                 LandscapeCard(
                     c.title, { onOpen(c.title) }, progress = c.fraction, caption = c.caption,
-                    onLongClick = c.local?.let { p -> { data.removeProgress(p) } }
+                    onLongClick = { data.listExtra = c.local?.let { p -> { data.removeProgress(p) } }; data.listTarget = c.title }
                 )
             }
         }

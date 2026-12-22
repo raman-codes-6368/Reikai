@@ -6,6 +6,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
+/** The pieces of the line under the player title, each of which can be hidden. */
+enum class TitlePart(val label: String) {
+    EPISODE("Episode number"), EPISODE_TITLE("Episode title"), YEAR("Release year"), RESOLUTION("Resolution"),
+    REPO("Repo"), SOURCE("Source")
+}
+
 /** Player buttons the viewer may hide (Customize panel, or Settings → Player). */
 enum class PlayerButton(val label: String) {
     MINIMIZE("Exit full screen"), PIP("Picture in picture"), EXTERNAL("External player"), LOCK("Lock"),
@@ -25,6 +31,12 @@ object PlayerPrefs {
         private set
     var subtitleSize by mutableStateOf(0.0533f)
         private set
+    /** Subtitles a video starts with: "auto" (the stream's own choice), "off", or a language code. */
+    var subDefault by mutableStateOf("auto")
+        private set
+    /** Fetch [subDefault] from the online subtitles when the stream has none in it. */
+    var subAutoOnline by mutableStateOf(true)
+        private set
     var seekSeconds by mutableStateOf(10)
         private set
     /** Length of the intro-skip button, 0 = hidden. */
@@ -35,6 +47,12 @@ object PlayerPrefs {
     var pauseInfo by mutableStateOf(true)
         private set
     var autoNext by mutableStateOf(true)
+        private set
+    /** Skip intros, recaps and outros by itself a moment after the skip button appears. */
+    var autoSkip by mutableStateOf(true)
+        private set
+    /** Pass over anime filler episodes when moving on to the next episode. */
+    var autoSkipFiller by mutableStateOf(true)
         private set
     var swipeLevels by mutableStateOf(true)
         private set
@@ -53,8 +71,11 @@ object PlayerPrefs {
         private set
     var buttonLabels by mutableStateOf(false)
         private set
+    /** Parts of the line under the player title that are switched off ([TitlePart] names). */
+    var hiddenTitleParts by mutableStateOf(emptySet<String>())
+        private set
     /** How dark the video gets behind the controls, 0..0.6. */
-    var controlsDim by mutableStateOf(0.28f)
+    var controlsDim by mutableStateOf(0.20f)
         private set
 
     /** Subtitle look. Colours are opaque ARGB; opacities and "amounts" are 0..1 unless noted. */
@@ -140,11 +161,15 @@ object PlayerPrefs {
         speed = p.getFloat("speed", 1f)
         aspect = p.getInt("aspect", 0)
         subtitleSize = p.getFloat("sub_size", 0.0533f)
+        subDefault = p.getString("sub_default", "auto") ?: "auto"
+        subAutoOnline = p.getBoolean("sub_auto_online", true)
         seekSeconds = p.getInt("seek", 10)
         skipSeconds = p.getInt("skip", 85)
         hideAfterMs = p.getInt("hide", 3500)
         pauseInfo = p.getBoolean("pause_info", true)
         autoNext = p.getBoolean("auto_next", true)
+        autoSkip = p.getBoolean("auto_skip", true)
+        autoSkipFiller = p.getBoolean("auto_skip_filler", true)
         swipeLevels = p.getBoolean("swipe_levels", true)
         swipeSeek = p.getBoolean("swipe_seek", true)
         doubleTapSeek = p.getBoolean("double_tap", true)
@@ -164,7 +189,8 @@ object PlayerPrefs {
         if (subFontFile.isNotBlank() && subFontFile !in SubtitleFonts.files) subFontFile = ""
         hidden = p.getStringSet("hidden_buttons", null)?.toSet() ?: emptySet()
         buttonLabels = p.getBoolean("button_labels", false)
-        controlsDim = p.getFloat("controls_dim", 0.28f)
+        hiddenTitleParts = p.getStringSet("hidden_title_parts", null)?.toSet() ?: emptySet()
+        controlsDim = p.getFloat("controls_dim", 0.20f)
         subPos = p.getFloat("sub_pos", 0.08f).coerceIn(0f, 0.9f)
         // Older versions had Regular / Bold and None / Outline / Shadow / Raised: carry those over.
         subWeight = p.getInt("sub_weight", if (p.getBoolean("sub_bold", false)) 700 else 400)
@@ -196,11 +222,15 @@ object PlayerPrefs {
     fun updateSpeed(v: Float) { speed = v; save { putFloat("speed", v) } }
     fun updateAspect(v: Int) { aspect = v; save { putInt("aspect", v) } }
     fun updateSubtitleSize(v: Float) { subtitleSize = v; save { putFloat("sub_size", v) } }
+    fun updateSubDefault(v: String) { subDefault = v; save { putString("sub_default", v) } }
+    fun updateSubAutoOnline(v: Boolean) { subAutoOnline = v; save { putBoolean("sub_auto_online", v) } }
     fun updateSeekSeconds(v: Int) { seekSeconds = v; save { putInt("seek", v) } }
     fun updateSkipSeconds(v: Int) { skipSeconds = v; save { putInt("skip", v) } }
     fun updateHideAfter(v: Int) { hideAfterMs = v; save { putInt("hide", v) } }
     fun updatePauseInfo(v: Boolean) { pauseInfo = v; save { putBoolean("pause_info", v) } }
     fun updateAutoNext(v: Boolean) { autoNext = v; save { putBoolean("auto_next", v) } }
+    fun updateAutoSkip(v: Boolean) { autoSkip = v; save { putBoolean("auto_skip", v) } }
+    fun updateAutoSkipFiller(v: Boolean) { autoSkipFiller = v; save { putBoolean("auto_skip_filler", v) } }
     fun updateSwipeLevels(v: Boolean) { swipeLevels = v; save { putBoolean("swipe_levels", v) } }
     fun updateSwipeSeek(v: Boolean) { swipeSeek = v; save { putBoolean("swipe_seek", v) } }
     fun updateDoubleTapSeek(v: Boolean) { doubleTapSeek = v; save { putBoolean("double_tap", v) } }
@@ -220,10 +250,17 @@ object PlayerPrefs {
         save { putStringSet("hidden_buttons", copy) }
     }
     fun updateButtonLabels(v: Boolean) { buttonLabels = v; save { putBoolean("button_labels", v) } }
+    fun showsTitle(part: TitlePart) = part.name !in hiddenTitleParts
+    fun toggleTitle(part: TitlePart) {
+        val copy = if (showsTitle(part)) hiddenTitleParts + part.name else hiddenTitleParts - part.name
+        hiddenTitleParts = copy
+        save { putStringSet("hidden_title_parts", copy) }
+    }
     fun updateControlsDim(v: Float) { controlsDim = v; save { putFloat("controls_dim", v) } }
     fun resetControls() {
         hidden.toList().forEach { setShown(PlayerButton.valueOf(it), true) }
-        updateButtonLabels(false); updateControlsDim(0.28f)
+        updateButtonLabels(false); updateControlsDim(0.20f)
+        hiddenTitleParts = emptySet(); save { remove("hidden_title_parts") }
     }
     fun updateSubFontFile(v: String) { subFontFile = v; save { putString("sub_font_file", v) } }
     fun updateSubWeight(v: Int) { subWeight = v; save { putInt("sub_weight", v) } }

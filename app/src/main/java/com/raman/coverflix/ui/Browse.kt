@@ -119,7 +119,7 @@ fun CollectionScreen(c: MediaCollection, data: AppData, onBack: () -> Unit, onOp
     }
     LaunchedEffect(pager, nearEnd, pager.items.size) { if (nearEnd) pager.next() }
 
-    Column(Modifier.fillMaxSize().background(cs.background).statusBarsPadding()) {
+    BlurHeaderScaffold(header = {
         Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 20.dp, top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             GlassIconButton(Ti.ArrowLeft, "Back", onBack, solid = 1f)
             Column(Modifier.padding(start = 14.dp)) {
@@ -132,9 +132,10 @@ fun CollectionScreen(c: MediaCollection, data: AppData, onBack: () -> Unit, onOp
                 itemsIndexed(c.tabs) { i, t -> FlixChip(t.label, tabIdx == i, { tabIdx = i }) }
             }
         }
+    }) { top ->
         when {
-            pager.failed -> Note("Nothing to show here right now. Check your connection and try another tab.")
-            pager.items.isEmpty() -> Loading()
+            pager.failed -> Box(Modifier.padding(top = top)) { Note("Nothing to show here right now. Check your connection and try another tab.") }
+            pager.items.isEmpty() -> Box(Modifier.padding(top = top)) { Loading() }
             else -> FlixLazyVerticalGrid(
                 columns = GridCells.Adaptive(112.dp), state = grid,
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 48.dp),
@@ -144,7 +145,7 @@ fun CollectionScreen(c: MediaCollection, data: AppData, onBack: () -> Unit, onOp
                 items(pager.items.distinctBy { it.key }, key = { it.key }) { t ->
                     PosterCard(
                         t, onClick = { onOpen(t) }, width = 112.dp, saved = data.isWatched(t),
-                        onLongClick = { data.toggleWatch(t) }
+                        onLongClick = { data.listTarget = t }
                     )
                 }
                 if (pager.loading) item(span = { GridItemSpan(maxLineSpan) }) { Loading(Modifier.fillMaxWidth().padding(20.dp)) }
@@ -160,11 +161,12 @@ fun AnimeScreen(
     onCollection: (MediaCollection) -> Unit, onAccounts: () -> Unit, onDownloads: () -> Unit = {},
     onResume: (Title) -> Unit = onOpen, onSchedule: () -> Unit = {}
 ) {
-    LaunchedEffect(Unit) { data.loadAnime(); data.autoSync() } // pull the latest AniList / MyAnimeList lists (throttled)
+    LaunchedEffect(data.feedVersion) { data.loadAnime(); data.autoSync() } // pull the latest AniList / MyAnimeList lists (throttled)
     val genres = remember { com.raman.coverflix.data.Feeds.animeGenres }
     val hero = data.animeHero
     val pager = rememberPagerState(pageCount = { hero.size })
-    val visible = data.animeOrder.filter { data.animeRows[it]?.isNotEmpty() == true }
+    val visible = data.feedOrdered("a", data.animeOrder.filter { data.animeRows[it]?.isNotEmpty() == true })
+        .filter { data.feedShows("a", it) }
     var searching by remember { mutableStateOf(false) }
     BackHandler(enabled = searching) { searching = false }
 
@@ -182,23 +184,23 @@ fun AnimeScreen(
             val aniPlanning = data.library.filter { it.fromAni && it.status == ListStatus.PLANNING }
             val malPlanning = data.library.filter { it.fromMal && it.status == ListStatus.PLANNING }
             if (!data.trackerConnected) item(key = "connect") { ConnectAnimeCard(data, onAccounts) }
-            item(key = "schedule") { ScheduleBanner(onSchedule) }
+            if (data.feedShows("a", "@schedule")) item(key = "schedule") { ScheduleBanner(onSchedule) }
             val continuing = continueItems(data, ContinueScope.ANIME)
-            if (continuing.isNotEmpty()) item(key = "continue") { ContinueRow(continuing, data, ContinueScope.ANIME, onResume) }
+            if (continuing.isNotEmpty() && data.feedShows("a", "@continue")) item(key = "continue") { ContinueRow(continuing, data, ContinueScope.ANIME, onResume) }
             listOf("AniList" to aniPlanning, "MyAnimeList" to malPlanning).forEach { (service, planning) ->
-                if (planning.isNotEmpty()) item(key = "planning-$service") {
+                if (planning.isNotEmpty() && data.feedShows("a", "@planning")) item(key = "planning-$service") {
                     SectionRow(
                         "Plan to watch · $service", planning.take(24).map { it.title }, onOpen,
-                        isSaved = { data.isWatched(it) }, onToggle = { data.toggleWatch(it) }
+                        isSaved = { data.isWatched(it) }, onToggle = { data.listTarget = it }
                     )
                 }
             }
-            item(key = "genres") {
+            if (data.feedShows("a", "@genres")) item(key = "genres") {
                 BrowseChips("Browse by genre", genres.map { it.name }) { i ->
                     onCollection(com.raman.coverflix.data.Feeds.anime(genres[i]))
                 }
             }
-            if (visible.isEmpty()) {
+            if (visible.isEmpty() && data.animeOrder.any { data.feedShows("a", it) }) {
                 item { SkeletonRow(landscape = true) }
                 item { SkeletonRow() }
                 item { SkeletonRow(landscape = true) }
@@ -207,7 +209,7 @@ fun AnimeScreen(
                 SectionRow(
                     name, data.animeRows[name].orEmpty(), onOpen,
                     style = data.animeStyles[name] ?: RowStyle.POSTER,
-                    isSaved = { data.isWatched(it) }, onToggle = { data.toggleWatch(it) },
+                    isSaved = { data.isWatched(it) }, onToggle = { data.listTarget = it },
                     onSeeAll = data.animeCollections[name]?.let { c -> { onCollection(c) } }
                 )
             }

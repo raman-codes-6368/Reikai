@@ -57,7 +57,9 @@ Reikai **does not host, store or upload any media**. It is a player and a catalo
 - **Subtitle styling**: pick a built-in font or import your own TTF / OTF, then tune boldness, italic, size, alignment, wrap width, letter and line spacing, edge style, outline thickness and opacity, shadow intensity, offset and softness, background (per line or one box, with corner rounding) and colours, with a live preview. Place subtitles anywhere on screen, and choose whether ASS / SSA / WebVTT files keep their own placement and colours or follow your settings (Settings → Subtitles, or the player's Subtitles panel).
 - **People**: details pages show the director and cast; each name opens an in-app page with a biography and filmography (anime shows characters and voice actors). Cast pages use your TMDB key; voice actor pages use AniList.
 - **Watch page**: video on top with title info, episodes and quick actions (sources, audio, subtitles, speed) underneath; go full screen any time.
-- **Mini player**: minimise the video into a floating mini player that keeps playing while you browse. Drag it to any corner, tap to reopen. A video left open is waiting, paused, in the mini player the next time you start the app.
+- **Mini player**: minimise the video into a glass bar above the navigation that keeps playing while you browse. Tap it to reopen, swipe it sideways to close. A video left open is waiting, paused, in the mini player the next time you start the app.
+- **Episode search and filters**: search by number or title, jump between ranges on long shows, sort newest or oldest first, hide filler, and switch between list and grid, on both the details and watch pages.
+- **Default subtitles**: choose a language (or Off) once and every stream starts that way.
 - **Downloads**: save titles for offline viewing.
 - **Continue watching** with resume, plus trailers on the details page.
 
@@ -68,6 +70,7 @@ Reikai **does not host, store or upload any media**. It is a player and a catalo
 
 **Look and feel**
 - Material 3 Expressive design with springy motion, pure black theme and a custom accent colour.
+- **Liquid glass** on the floating bar, header buttons, mini player, menus, dialogs and player panels.
 - Font choices: JetBrains Sans, Google Sans Flex, Plus Jakarta Sans or your system font.
 - Customisable navigation bar, card style and text size.
 
@@ -86,6 +89,55 @@ Reikai **does not host, store or upload any media**. It is a player and a catalo
 - Reikai checks GitHub for new releases and shows an update popup with the release notes and one-tap download and install. You can turn this off in **Settings → About Reikai**.
 
 ---
+
+## What's new in v0.1.9
+
+### Highlights
+- Liquid glass across the app's floating surfaces.
+- A redesigned **Player settings** panel.
+- Episode search and filter bar on the details and watch pages.
+- Default subtitle language for streaming.
+
+### Liquid glass dialogs, sheets and menus
+- Dialogs and sheets now share the frosted look of the drop-down menus. Only what sits behind the panel is blurred; the rest of the page is just lightly dimmed and the status bar no longer turns black.
+- Player panels opened from the watch page (settings, subtitles, audio, speed, sources) use the same glass.
+- Drop-down menus opened from a dialog appear above it.
+
+### Player settings and subtitles
+- **Player settings** is now two grouped lists showing the current audio, subtitles, speed, aspect and sleep timer. The other player panels use the same selection circles as the app's dialogs.
+- **Settings → Subtitles → Default subtitles**: Automatic, Off or a language. Picking a subtitle by hand overrides it for that video.
+- **Get missing subtitles online** (on by default once a language is chosen) fetches that language from OpenSubtitles when the stream has none. It counts against the daily download quota.
+
+### Episodes
+- Search by episode number or title; number matches come first.
+- Range picker for lists over 100 episodes, newest / oldest order, **Hide filler** when filler is marked, and a list / grid switch.
+
+### Mini player
+- The video now slides and fades together with the bar when you swipe it away, and the swipe works on the video too.
+
+### Floating liquid-glass bottom bar
+- Pick **Stacked** (docked) or **Floating** in **Settings → Navigation bar**. The floating bar is a glass capsule over the page: it blurs and bends what scrolls behind it, with a sliding highlight under the selected tab (blur needs Android 12+, the lens refraction Android 13+; older phones get a plain translucent bar).
+- **Remove and reorder tabs**: switch tabs off and move them up or down. Settings always stays and at least two tabs remain.
+
+### Home feed catalogues
+- **Settings → Home feed**: show, hide and reorder the catalogues on the Movies and Anime pages (and the Continue watching, language, genre, planning and schedule sections). Hidden catalogues are not loaded at all.
+
+### Player
+- **Auto-skip**: the skip intro / recap / outro button now fills with a light sweep for 3 seconds and then skips by itself (tap to skip at once; switch it off in Settings → Player or the player's Customize panel). **Skip filler episodes** passes over anime filler when moving to the next episode and says how many it skipped.
+- **Filler badge** on filler episodes in the episode lists and on the player.
+- **Subtitle delay** (Subtitles → Customize subtitles): move subtitles earlier or later in 0.1 s steps. It retimes subtitle files that load from the web (add-on and online subtitles); subtitles built into the video file can't be moved.
+- Controls that are on (subtitles, speed, sleep timer) turn accent with a filled icon. Lucide ships outline icons only, so the filled ones are Lucide's own shapes drawn solid.
+- **No more overlaps**: the "Resumed at" notice and gesture feedback share one top lane that sits under the top bar, the skip button sits above the bottom bar (beside the play controls on the watch page), and double-tap seeking hides the controls first.
+- One look for the player's pills, chips and gesture feedback (dark glass capsules, one set of animations); play, seek and the bars stay bare icons. Background dim defaults to 20%.
+
+### Fixes
+- Swiping down the status bar (notifications / quick settings) in the full-screen player no longer changes brightness or volume.
+- Opening **Sources** in the player and on the watch page is smooth: results are sorted off the main thread, updates are batched, and the sheet finishes sliding before the search starts.
+
+### Icons and size
+- Every icon is now from [Lucide](https://lucide.dev/icons/) (outline, with filled versions for the selected tab, play, pause, star and bookmarks).
+- Smaller app: a downscaled mascot, WebP images, no icon library, and release builds ship arm64 / armeabi-v7a only.
+- Version bumped to 0.1.9 (version code 10).
 
 ## What's new in v0.1.8
 
@@ -115,8 +167,8 @@ Reikai **does not host, store or upload any media**. It is a player and a catalo
 - Font choices include built-in fonts and your own imported TTF / OTF, with a live preview.
 
 ### Improved UI
-- **One icon family**: every icon in the app now comes from [Tabler Icons](https://tabler.io/icons), including the navigation bar, settings, GitHub / Reddit links and notifications.
-- **Player**: the previous and next episode buttons use the Tabler skip icons instead of the old hand-drawn ones.
+- **One icon family**: every icon in the app comes from one family (now [Lucide](https://lucide.dev/icons/) since v0.1.9; GitHub / Reddit logos stay as brand marks).
+- **Player**: the previous and next episode buttons use the skip icons instead of the old hand-drawn ones.
 - Consistent stroke weight and filled / outline states across screens.
 - **Director on the details page**: the director's name (or the creator for series) sits just under the Download button and opens their page.
 - **Cast and crew pages**: tap a cast member to see their photo, biography and every movie and series they appear in, plus what they directed.
@@ -170,6 +222,23 @@ Reikai **does not host, store or upload any media**. It is a player and a catalo
 - Choose the audio language before playing; anime offers Subbed or Dubbed.
 - Playback position is kept when the app moves to another stream.
 - Dragging the seek bar on a stream that can't seek now tries another source instead of restarting.
+
+---
+
+## Liquid glass implementation
+
+The glass samples a recorded copy of what is behind a surface, then blurs and tints it. It is built on a vendored copy of [Kyant0/backdrop](https://github.com/Kyant0/backdrop) in `ui/glass`; the progressive blur under page headers uses [Haze](https://github.com/chrisbanes/haze).
+
+| Surface | Effect | Code |
+|---|---|---|
+| Floating bottom bar | Blur and lens refraction | `GlassNavBar.kt` |
+| Header buttons, search fields, mini player | Blur, lens and rim highlight | `GlassChrome.kt`, `GlassScaffold.kt` |
+| Drop-down menus, dialogs, sheets | Frosted blur with a faint rim | `ListMenu.kt`, `Dialogs.kt` |
+| Player panels and controls | Frosted glass over the page or video | `PlayerChrome.kt` |
+
+**How dialogs blur only behind themselves.** On phones, sheets are drawn inside the app's own window instead of a separate Android dialog window. `SheetLayer` sits above the app content, which is recorded into a `LayerBackdrop` only while a sheet is open. Each panel draws the part of that recording behind it through `Modifier.menuGlass`.
+
+**Device support.** Blur needs Android 12 or newer and lens refraction needs Android 13 or newer. Android TV and older phones get solid or translucent surfaces.
 
 ---
 
@@ -229,6 +298,8 @@ Reikai does not host any media and does not provide streams. You are responsible
 
 Reikai bundles the CloudStream library, which is licensed under GPL-3.0. Distributed builds must comply with GPL-3.0.
 
-## Manga credits
+## Credits
+
+The liquid glass uses [Kyant0/backdrop](https://github.com/Kyant0/backdrop) (Apache License 2.0), vendored as source in `ui/glass` (taken from BitChord's copy, which adds a resolution scale for cheaper blur). Header blur uses [Haze](https://github.com/chrisbanes/haze). Icons are from [Lucide](https://lucide.dev) (ISC License).
 
 The manga source API (`eu.kanade.tachiyomi.source`) and the reader / library behaviour are adapted from [Mihon](https://github.com/mihonapp/mihon), Apache License 2.0 (see `MIHON_LICENSE`).

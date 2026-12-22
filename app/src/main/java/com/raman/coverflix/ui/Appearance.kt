@@ -107,13 +107,13 @@ fun AppearanceScreen(onBack: () -> Unit) {
                 Column(Modifier.fillMaxWidth().padding(bottom = 16.dp)) {
                     RowHeader(Ti.Bolt, "Haptic feedback", "Crisp taps on buttons, tabs, toggles and the player")
                     var strength by remember { mutableIntStateOf(FlixHaptics.strength(context)) }
-                    Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("Off" to 0, "Light" to 25, "Medium" to 55, "Strong" to 90).forEach { (label, v) ->
-                            FlixChip(label, FlixHaptics.label(strength) == label, {
-                                strength = v
-                                FlixHaptics.setStrength(context, v)
-                            }, Modifier.weight(1f))
-                        }
+                    val levels = listOf("Off" to 0, "Light" to 25, "Medium" to 55, "Strong" to 90)
+                    ChoiceField(
+                        "Haptic feedback", levels.map { it.first to it.first }, FlixHaptics.label(strength), Modifier.padding(horizontal = 16.dp)
+                    ) { label ->
+                        val v = levels.first { it.first == label }.second
+                        strength = v
+                        FlixHaptics.setStrength(context, v)
                     }
                     val view = androidx.compose.ui.platform.LocalView.current
                     LaunchedEffect(strength) { if (strength > 0) FlixHaptics.perform(view, Haptic.CLICK, force = true) }

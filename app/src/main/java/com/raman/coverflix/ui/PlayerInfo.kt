@@ -132,7 +132,7 @@ internal fun PlayerAboutContent(ctx: PlayCtx, episode: String?, about: PlayerAbo
         if (ctx.title.overview.isNotBlank()) Text(ctx.title.overview, Modifier.padding(top = 10.dp), color = Color(0xFFD6D6D6), fontSize = 14.sp, lineHeight = 21.sp)
         val cast = about.detail?.cast.orEmpty().take(12)
         if (cast.isNotEmpty()) Row(
-            Modifier.padding(top = 16.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(12.dp)
+            Modifier.padding(top = 16.dp).bleedHorizontally(20.dp).horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             cast.forEach { p ->
                 Column(Modifier.width(72.dp), horizontalAlignment = Alignment.CenterHorizontally) {

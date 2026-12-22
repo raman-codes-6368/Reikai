@@ -26,13 +26,22 @@ enum class StreamLang(val label: String, val code: String, pattern: String) {
     private val rx = Regex("(?<![\\p{L}])(?:$pattern)(?![\\p{L}])", RegexOption.IGNORE_CASE)
 
     /** True when the stream says it has this audio. Subtitle mentions and the show's own name don't count. */
-    fun matches(s: Stream, titleName: String?, anime: Boolean = false): Boolean {
-        if (this == ANY) return true
+    fun matches(s: Stream, titleName: String?, anime: Boolean = false): Boolean =
+        this == ANY || matchesWith(s, nameRegex(titleName), anime)
+
+    /**
+     * The same check for one title, reusable across a whole list: the show-name pattern is compiled once here instead of
+     * once per stream (a 300-stream list re-sorted on every source answer used to compile it 300 times each time).
+     */
+    fun matcher(titleName: String?, anime: Boolean = false): (Stream) -> Boolean {
+        if (this == ANY) return { true }
+        val nameRx = nameRegex(titleName)
+        return { s -> matchesWith(s, nameRx, anime) }
+    }
+
+    private fun matchesWith(s: Stream, nameRx: Regex?, anime: Boolean): Boolean {
         var t = "${s.name}\n${s.title}"
-        if (!titleName.isNullOrBlank()) {
-            val words = titleName.split(Regex("[^\\p{L}\\p{N}]+")).filter { it.isNotEmpty() }
-            if (words.isNotEmpty()) t = t.replace(Regex(words.joinToString("[^\\p{L}\\p{N}]+") { Regex.escape(it) }, RegexOption.IGNORE_CASE), " ")
-        }
+        if (nameRx != null) t = t.replace(nameRx, " ")
         // Most anime releases without a dub tag are Japanese audio with subtitles.
         if (this == DUBBED) return dubRx.containsMatchIn(t)
         if (this == SUBBED) return !dubRx.containsMatchIn(t) || subRx.containsMatchIn(t)
@@ -56,6 +65,15 @@ enum class StreamLang(val label: String, val code: String, pattern: String) {
             "(?:\\b(?:english|eng|multi)[ ._-]*)?\\be?subs?(?:titles?|bed)?\\b(?:\\s*:[^\\n|\\]\\)]*)?|\\b\\p{L}+[ ._-]+sub(?:s|bed|titles?)?\\b",
             RegexOption.IGNORE_CASE
         )
+
+        private val nonWordRx = Regex("[^\\p{L}\\p{N}]+")
+
+        private fun nameRegex(titleName: String?): Regex? {
+            if (titleName.isNullOrBlank()) return null
+            val words = titleName.split(nonWordRx).filter { it.isNotEmpty() }
+            if (words.isEmpty()) return null
+            return Regex(words.joinToString("[^\\p{L}\\p{N}]+") { Regex.escape(it) }, RegexOption.IGNORE_CASE)
+        }
 
         fun of(code: String): StreamLang = entries.firstOrNull { it.code == code } ?: ANY
     }

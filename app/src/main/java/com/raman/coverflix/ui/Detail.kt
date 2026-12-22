@@ -2,6 +2,11 @@
 
 package com.raman.coverflix.ui
 
+import androidx.compose.foundation.layout.imePadding
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.geometry.Offset
@@ -353,8 +358,10 @@ fun DetailScreen(
         latestCta.onClick()
     }
 
+    val topGlass = rememberTopBackdrop()
+    val haze = remember { HazeState() }
     Box(Modifier.fillMaxSize().background(cs.background)) {
-        Column(Modifier.fillMaxSize().nestedScroll(stretch.nestedScrollConnection).flixVerticalScroll(scroll)) {
+        Column(Modifier.fillMaxSize().imePadding().recordTopBackdrop(topGlass).hazeSource(haze).nestedScroll(stretch.nestedScrollConnection).flixVerticalScroll(scroll)) {
             Box(
                 Modifier.fillMaxWidth()
                     .heroStretchHeight(heroH) { stretch.stretchPx }
@@ -605,19 +612,22 @@ fun DetailScreen(
                 else if (useSeasons) AnimeSeasonsSection(animeSeasons, data, onEpisode = { e, ep -> playSeasonEpisode(e, ep) }, onOpen = onOpen)
                 else if ((isSeries || isAnime) && episodes.isNotEmpty()) {
                     SectionHeader(if (isAnime) "Anime episodes · Sources" else "Episodes", Modifier.padding(top = 30.dp, bottom = 12.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    LazyRow(Modifier.bleedHorizontally(20.dp), contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(seasons) { n -> FlixChip(if (n == 0) "Specials" else "Season $n", n == season, { season = n }) }
                     }
                     var compact by remember { mutableStateOf(compactEpisodes(ctx)) }
-                    FlixChip(if (compact) "List view" else "Compact view", compact, { compact = !compact; saveCompactEpisodes(ctx, compact) }, Modifier.padding(top = 10.dp))
-                    if (compact) EpisodeGrid(episodes.map { it.number }) { n ->
-                        val e = episodes.firstOrNull { it.number == n } ?: return@EpisodeGrid
+                    val filter = rememberEpisodeFilter(t.key to season)
+                    val view = filter.arrange(episodes, { it.number }, { it.title })
+                    EpisodeBar(filter, view, compact, { compact = it; saveCompactEpisodes(ctx, it) }, Modifier.padding(top = 12.dp))
+                    if (view.shown.isEmpty()) Text("No episodes match.", Modifier.padding(top = 16.dp), color = cs.onSurfaceVariant)
+                    else if (compact) EpisodeGrid(view.shown.map { it.number }) { n ->
+                        val e = view.shown.firstOrNull { it.number == n } ?: return@EpisodeGrid
                         if (if (isAnime) !canAnimeStream else !canStream) noSources = true
                         else if (e.videoId.isBlank()) Toast.makeText(ctx, "No IMDb id for this series", Toast.LENGTH_SHORT).show()
                         else streamReq = StreamReq(streamType, e.videoId, "${t.name} · S${e.season}E${e.number}", listEpisode(e))
                     }
                     else Column(Modifier.padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        episodes.forEach { e ->
+                        view.shown.forEach { e ->
                             SeriesEpisodeRow(e, t.backdrop ?: t.poster) {
                                 if (if (isAnime) !canAnimeStream else !canStream) noSources = true
                                 else if (e.videoId.isBlank()) Toast.makeText(ctx, "No IMDb id for this series", Toast.LENGTH_SHORT).show()
@@ -738,7 +748,7 @@ fun DetailScreen(
 
                 detail?.relations?.takeIf { it.isNotEmpty() }?.let { rel ->
                     SectionHeader("Relations", Modifier.padding(top = 30.dp, bottom = 12.dp))
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    LazyRow(Modifier.bleedHorizontally(20.dp), contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         items(rel.distinctBy { it.second.key }, key = { it.second.key }) { (label, title) ->
                             Column(Modifier.width(112.dp).bounceClick { onOpen(title) }) {
                                 AsyncImage(
@@ -833,9 +843,9 @@ fun DetailScreen(
             ) { Loading() }
         }
 
-        ProgressiveBlurEdge(top = true, height = 120.dp, modifier = Modifier.align(Alignment.TopCenter), alpha = { barProgress })
+        TopBlur(haze, androidx.compose.foundation.layout.WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 68.dp, Modifier.align(Alignment.TopCenter), alpha = { barProgress })
         // Floating header: glass buttons over the artwork, turns into a solid app bar (with the title) once scrolled.
-        Row(
+        androidx.compose.runtime.CompositionLocalProvider(LocalTopBackdrop provides topGlass) { Row(
             Modifier.align(Alignment.TopStart).fillMaxWidth()
                 .statusBarsPadding().padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -854,7 +864,7 @@ fun DetailScreen(
                 Spacer(Modifier.width(8.dp))
             }
             GlassIconButton(Ti.Share, "Share", { share() }, solid = barProgress)
-        }
+        } }
     }
 }
 
@@ -875,7 +885,7 @@ private fun NoSourcesDialog(onClose: () -> Unit, onSources: () -> Unit) {
 data class StreamReq(val type: String, val id: String, val label: String, val episode: Int = 0, val title: Title? = null)
 
 /** Widens a block by [h] on both sides (it may draw outside its parent's padding) without moving its neighbours. */
-private fun Modifier.bleedHorizontally(h: androidx.compose.ui.unit.Dp): Modifier = layout { measurable, constraints ->
+internal fun Modifier.bleedHorizontally(h: androidx.compose.ui.unit.Dp): Modifier = layout { measurable, constraints ->
     val px = h.roundToPx()
     val placeable = measurable.measure(constraints.copy(maxWidth = constraints.maxWidth + px * 2))
     layout(constraints.maxWidth, placeable.height) { placeable.place(-px, 0) }

@@ -31,6 +31,7 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -248,6 +249,9 @@ fun CardRatingChip(t: Title, modifier: Modifier = Modifier) {
 /** "Anime", "Movie"… for a card; manga cards (carried as anime titles) say their format instead. */
 fun titleLabel(t: Title): String = if (t.src == com.raman.coverflix.data.MANGA_SRC) t.extra.ifBlank { "Manga" } else kindLabel(t.kind)
 
+/** Opens the "add to my list" menu for a card nobody gave its own long-press. Provided by the app. */
+val LocalCardMenu = androidx.compose.runtime.staticCompositionLocalOf<((Title) -> Unit)?> { null }
+
 /** Portrait card: 2:3 poster, subtle NEW tag, small rating chip, up to two title lines, muted year • type. */
 @Composable
 fun PosterCard(
@@ -257,7 +261,8 @@ fun PosterCard(
 ) {
     val cs = MaterialTheme.colorScheme
     val colModifier = if (width != Dp.Unspecified) modifier.width(width) else modifier.fillMaxWidth()
-    Column(colModifier.slideInOnAppear().bounceClick(onClick, onLongClick)) {
+    val menu = LocalCardMenu.current
+    Column(colModifier.slideInOnAppear().bounceClick(onClick, onLongClick ?: menu?.let { m -> { m(t) } })) {
         Box(
             Modifier
                 .fillMaxWidth()
@@ -304,7 +309,7 @@ fun LandscapeCard(
     Box(
         modifier.width(width).slideInOnAppear().aspectRatio(16f / 9f)
             .clip(RoundedCornerShape(FlixDims.posterRadius)).background(cs.surfaceContainerHigh)
-            .bounceClick(onClick, onLongClick)
+            .bounceClick(onClick, onLongClick ?: LocalCardMenu.current?.let { m -> { m(t) } })
     ) {
         TitleArt(t, landscape = true, Modifier.fillMaxSize())
         Box(
@@ -565,13 +570,23 @@ fun GlassIconButton(
     icon: ImageVector, description: String, onClick: () -> Unit,
     modifier: Modifier = Modifier, solid: Float = 0f, size: Dp = LocalGlassButtonSize.current
 ) {
+    val topBackdrop = LocalTopBackdrop.current
+    if (LocalInGlassPill.current || (topBackdrop != null && glassNavSupported())) {
+        // Floating over a page that is recorded for glass: no surface of its own (the pill) or a glass circle.
+        Box(
+            modifier.size(size).bounceClick(onClick)
+                .then(if (topBackdrop != null && !LocalInGlassPill.current) Modifier.topGlass(topBackdrop, CircleShape) else Modifier),
+            Alignment.Center
+        ) { Icon(icon, description, Modifier.size(if (size < 40.dp) 20.dp else 24.dp), tint = Color.White) }
+        return
+    }
     val cs = MaterialTheme.colorScheme
     val container = lerp(Color.Black.copy(alpha = 0.38f), cs.surfaceContainerHighest, solid)
     val tint = lerp(Color.White, cs.onSurface, solid)
     Box(
         modifier.size(size).bounceClick(onClick).clip(RoundedCornerShape(50)).background(container).border(0.5.dp, Color.White.copy(alpha = 0.14f * (1f - solid)), RoundedCornerShape(50)),
         Alignment.Center
-    ) { Icon(icon, description, Modifier.size(if (size < 40.dp) 19.dp else 22.dp), tint = tint) }
+    ) { Icon(icon, description, Modifier.size(if (size < 40.dp) 20.dp else 24.dp), tint = tint) }
 }
 
 /** Expressive icon button: springs on press and squares its corners while held. */
@@ -613,7 +628,7 @@ fun TabHeader(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(Modifier.size(46.dp).clip(RoundedCornerShape(16.dp)).background(cs.primaryContainer), Alignment.Center) {
-            Icon(icon, null, Modifier.size(26.dp), tint = cs.onPrimaryContainer)
+            Icon(icon, null, Modifier.size(24.dp), tint = cs.onPrimaryContainer)
         }
         Column(Modifier.weight(1f).padding(start = 14.dp)) {
             Text(title, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)

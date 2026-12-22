@@ -1,5 +1,21 @@
 package com.raman.coverflix.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.CompositionLocalContext
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.currentCompositionLocalContext
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import com.raman.coverflix.ui.glass.backdrops.LayerBackdrop
+import kotlin.math.roundToInt
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -70,8 +86,8 @@ import androidx.compose.ui.window.DialogProperties
 /*
  * Reikai dialog kit. Every dialog in the app is a bottom sheet built from these pieces:
  *
- *  - slides up from the bottom over a dimmed page; tap outside, press Back or drag it down to close;
- *  - one surface: 28dp top corners, drag handle, no outline, max 560dp wide (centred on tablets);
+ *  - slides up from the bottom over a lightly dimmed page, frosting only what is behind it; tap outside, press Back or drag it down to close;
+ *  - one glass surface: 28dp top corners, drag handle, faint rim, max 560dp wide (centred on tablets);
  *  - centred title with an optional quiet subtitle (or leading art such as a poster, left aligned);
  *  - scrolling body;
  *  - footer buttons side by side, full width: quiet grey pills, one accent pill for the main action.
@@ -96,8 +112,63 @@ internal fun SheetWindow() {
 /** Lets sheet content slide the sheet away (e.g. an "Apply" button) instead of just removing it. */
 val LocalSheetClose = androidx.compose.runtime.staticCompositionLocalOf<() -> Unit> { {} }
 
+/** One overlay, as handed from its call site to the [SheetLayer]. */
+internal class OverlaySpec(val locals: CompositionLocalContext, val draw: @Composable (LayerBackdrop?) -> Unit)
+
+private class SheetSpec(
+    val onDismiss: () -> Unit,
+    val dismissOnOutside: Boolean,
+    val maxHeightFraction: Float,
+    val fixedHeight: Boolean,
+    val content: @Composable ColumnScope.() -> Unit
+)
+
+/** The sheets currently open, drawn inside the app's own window so their glass can blur what is behind them. */
+class SheetHostState {
+    internal val sheets = mutableStateListOf<State<OverlaySpec>>()
+    val isOpen: Boolean get() = sheets.isNotEmpty()
+}
+
+/** Null on TV and inside other dialog windows: a sheet then opens in a window of its own. */
+val LocalSheetHost = staticCompositionLocalOf<SheetHostState?> { null }
+
+/** Set for a player panel shown through the [SheetLayer]: it frosts the whole page, not just the video. */
+internal class OverlayGlass(val backdrop: LayerBackdrop?)
+internal val LocalOverlayGlass = staticCompositionLocalOf<OverlayGlass?> { null }
+
+/** Shows [content] above the whole app for as long as this call stays in composition. */
+@Composable
+internal fun AppOverlay(host: SheetHostState, content: @Composable (LayerBackdrop?) -> Unit) {
+    val spec = rememberUpdatedState(OverlaySpec(currentCompositionLocalContext, content))
+    DisposableEffect(host) {
+        host.sheets.add(spec)
+        onDispose { host.sheets.remove(spec) }
+    }
+}
+
+/** Draws the open sheets. [backdrop] is the recorded app behind them; this layer must sit outside that recording. */
+@Composable
+fun SheetLayer(host: SheetHostState, backdrop: LayerBackdrop?) {
+    host.sheets.forEach { entry ->
+        key(entry) {
+            val spec = entry.value
+            CompositionLocalProvider(spec.locals) {
+                // The app's header glass must not be sampled from up here.
+                CompositionLocalProvider(LocalTopBackdrop provides null) {
+                    val focus = LocalFocusManager.current
+                    val keyboard = LocalSoftwareKeyboardController.current
+                    var hasFocus by remember { mutableStateOf(false) }
+                    LaunchedEffect(Unit) { focus.clearFocus() }
+                    DisposableEffect(Unit) { onDispose { if (hasFocus) keyboard?.hide() } }
+                    Box(Modifier.fillMaxSize().onFocusChanged { hasFocus = it.hasFocus }) { spec.draw(backdrop) }
+                }
+            }
+        }
+    }
+}
+
 /**
- * The sheet itself: a dialog window with a dimmed page and a surface that slides up from the bottom. Back, an outside tap
+ * The sheet itself: a glass surface that slides up from the bottom over a lightly dimmed page. Back, an outside tap
  * and a downward drag on the handle slide it away. [fixedHeight] makes it [maxHeightFraction] of the screen tall
  * (for content that fills its space, like a list); otherwise it wraps its content up to that height.
  */
@@ -109,44 +180,63 @@ fun BottomSheetHost(
     fixedHeight: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    val spec = rememberUpdatedState(SheetSpec(onDismiss, dismissOnOutside, maxHeightFraction, fixedHeight, content))
+    val host = LocalSheetHost.current
+    if (host != null) {
+        AppOverlay(host) { backdrop -> SheetBody(spec.value, backdrop, closeRequests = 0, handleBack = true) }
+        return
+    }
     var closeRequests by remember { mutableIntStateOf(0) }
     Dialog(
         onDismissRequest = { if (dismissOnOutside) closeRequests++ },
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false, dismissOnClickOutside = false)
     ) {
         SheetWindow()
-        val cs = MaterialTheme.colorScheme
-        val scope = rememberCoroutineScope()
-        val progress = remember { Animatable(0f) }
-        var drag by remember { mutableFloatStateOf(0f) }
-        var closing by remember { mutableStateOf(false) }
-        LaunchedEffect(Unit) { progress.animateTo(1f, tween(300, easing = FastOutSlowInEasing)) }
-        val close: () -> Unit = {
-            if (!closing) {
-                closing = true
-                scope.launch { progress.animateTo(0f, tween(200, easing = FastOutLinearInEasing)); onDismiss() }
-            }
-        }
-        // Back / outside taps arrive as requests so the sheet can slide away first.
-        LaunchedEffect(closeRequests) { if (closeRequests > 0) close() }
-        val maxHeight = (LocalConfiguration.current.screenHeightDp * maxHeightFraction).dp
-        val shape = RoundedCornerShape(topStart = SheetRadius, topEnd = SheetRadius)
+        SheetBody(spec.value, backdrop = null, closeRequests = closeRequests, handleBack = false)
+    }
+}
 
+@Composable
+private fun SheetBody(spec: SheetSpec, backdrop: LayerBackdrop?, closeRequests: Int, handleBack: Boolean) {
+    val cs = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    val progress = remember { Animatable(0f) }
+    var drag by remember { mutableFloatStateOf(0f) }
+    var closing by remember { mutableStateOf(false) }
+    val dismiss by rememberUpdatedState(spec.onDismiss)
+    val cancellable by rememberUpdatedState(spec.dismissOnOutside)
+    LaunchedEffect(Unit) { progress.animateTo(1f, tween(300, easing = FastOutSlowInEasing)) }
+    val close: () -> Unit = {
+        if (!closing) {
+            closing = true
+            scope.launch { progress.animateTo(0f, tween(200, easing = FastOutLinearInEasing)); dismiss() }
+        }
+    }
+    // Back / outside taps on a dialog window arrive as requests so the sheet can slide away first.
+    LaunchedEffect(closeRequests) { if (closeRequests > 0) close() }
+    if (handleBack) BackHandler { if (cancellable) close() }
+    val maxHeight = (LocalConfiguration.current.screenHeightDp * spec.maxHeightFraction).dp
+    val shape = RoundedCornerShape(topStart = SheetRadius, topEnd = SheetRadius)
+
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+        // The same light dim the drop-down menus use, edge to edge (status bar included).
+        Box(
+            Modifier.fillMaxSize()
+                .graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) * (1f - (drag / 1200f).coerceIn(0f, 1f)) }
+                .background(Color.Black.copy(alpha = 0.25f))
+                .scrimClickable { if (cancellable) close() }
+        )
         Box(Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.BottomCenter) {
-            // Dimmed page behind the sheet.
-            Box(
-                Modifier.fillMaxSize()
-                    .graphicsLayer { alpha = progress.value.coerceIn(0f, 1f) * (1f - (drag / 1200f).coerceIn(0f, 1f)) }
-                    .background(Color.Black.copy(alpha = 0.6f))
-                    .scrimClickable { if (dismissOnOutside) close() }
-            )
             Column(
                 Modifier
                     .widthIn(max = 560.dp).fillMaxWidth()
-                    .then(if (fixedHeight) Modifier.height(maxHeight) else Modifier.heightIn(max = maxHeight))
-                    .graphicsLayer { translationY = (1f - progress.value) * size.height + drag }
-                    .clip(shape)
-                    .background(cs.surfaceContainerLow)
+                    .then(if (spec.fixedHeight) Modifier.height(maxHeight) else Modifier.heightIn(max = maxHeight))
+                    // Moved by placement, not by a layer, so the glass re-samples as the sheet slides.
+                    .layout { measurable, constraints ->
+                        val p = measurable.measure(constraints)
+                        layout(p.width, p.height) { p.place(0, ((1f - progress.value) * p.height + drag).roundToInt()) }
+                    }
+                    .menuGlass(backdrop, shape)
                     .scrimClickable { }
                     .navigationBarsPadding()
             ) {
@@ -155,7 +245,7 @@ fun BottomSheetHost(
                     Modifier.fillMaxWidth().height(28.dp)
                         .pointerInput(Unit) {
                             detectVerticalDragGestures(
-                                onDragEnd = { if (drag > 96.dp.toPx() && dismissOnOutside) close() else scope.launch { animate(drag, 0f) { v, _ -> drag = v } } },
+                                onDragEnd = { if (drag > 96.dp.toPx() && cancellable) close() else scope.launch { animate(drag, 0f) { v, _ -> drag = v } } },
                                 onDragCancel = { drag = 0f }
                             ) { change, dy -> change.consume(); drag = (drag + dy).coerceAtLeast(0f) }
                         },
@@ -163,7 +253,7 @@ fun BottomSheetHost(
                 ) {
                     Box(Modifier.width(40.dp).height(4.dp).clip(CircleShape).background(cs.onSurfaceVariant.copy(alpha = 0.35f)))
                 }
-                androidx.compose.runtime.CompositionLocalProvider(LocalSheetClose provides close) { content() }
+                CompositionLocalProvider(LocalSheetClose provides close) { spec.content(this) }
             }
         }
     }
@@ -350,8 +440,8 @@ fun SelectCheck(selected: Boolean, modifier: Modifier = Modifier) {
 fun DialogSearchField(value: String, onChange: (String) -> Unit, placeholder: String, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
     Row(
-        modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(50))
-            .background(cs.surfaceContainerHighest).padding(horizontal = 16.dp),
+        modifier.fillMaxWidth().height(48.dp).glassField(RoundedCornerShape(50), cs.surfaceContainerHighest)
+            .padding(horizontal = 16.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Icon(Ti.Search, null, Modifier.size(18.dp), tint = cs.onSurfaceVariant)

@@ -252,12 +252,13 @@ fun SearchScreen(data: AppData, scopeKind: SearchScope, onBack: () -> Unit, onOp
     val results = remember(buckets, term) { merge(buckets, term) }
     val shown = remember(results, filters) { sorted(results.filter { passes(it, filters, scopeKind) }, filters.sort) }
 
-    Column(Modifier.fillMaxSize().background(cs.background).statusBarsPadding()) {
+    BlurHeaderScaffold(header = {
         InlineSearchField(
             q, { q = it }, scopeKind.hint, onBack, focus,
             onSearch = { focusManager.clearFocus() },
             onFilter = { focusManager.clearFocus(); sheet = true }, filterActive = filters.active
         )
+    }) { top ->
         // 0 = suggestions, 1 = loading, 2 = nothing found, 3 = nothing matches the filters, 4 = results
         val pane = when {
             term.length < 2 -> 0
@@ -270,11 +271,11 @@ fun SearchScreen(data: AppData, scopeKind: SearchScope, onBack: () -> Unit, onOp
             when (p) {
                 0 -> SuggestionsPane(data, trending) { q = it }
                 1 -> SkeletonGrid()
-                2 -> Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                2 -> Column(Modifier.fillMaxWidth().padding(top = top).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Note("Nothing found for “$term”. Check the spelling or your connection.")
                     BouncyButton("Try again", Ti.Refresh, { retry++ }, filled = false)
                 }
-                3 -> Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                3 -> Column(Modifier.fillMaxWidth().padding(top = top).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Note("No results match your filters.")
                     BouncyButton("Reset filters", Ti.Refresh, { filters = SearchFilters() }, filled = false)
                 }
@@ -355,7 +356,7 @@ private fun SkeletonGrid() {
 @Composable
 private fun SuggestionsPane(data: AppData, trending: List<Title>, onPick: (String) -> Unit) {
     val cs = MaterialTheme.colorScheme
-    Column(Modifier.fillMaxSize().flixVerticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 96.dp)) {
+    Column(Modifier.fillMaxSize().flixVerticalScroll(rememberScrollState()).padding(top = LocalHeaderInset.current + 6.dp, bottom = 96.dp)) {
         val recent = data.history.toList().take(5)
         if (recent.isNotEmpty()) {
             Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -384,7 +385,7 @@ private fun SuggestionRow(icon: ImageVector, text: String, image: String?, onCli
         Modifier.fillMaxWidth().bounceClick(onClick).padding(horizontal = 24.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, null, Modifier.size(28.dp), tint = cs.onSurface)
+        Icon(icon, null, Modifier.size(24.dp), tint = cs.onSurface)
         Spacer(Modifier.width(24.dp))
         Text(
             text, Modifier.weight(1f), maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -418,7 +419,7 @@ fun PosterGrid(
             PosterCard(
                 t, onClick = { onOpen(t) }, width = 120.dp,
                 saved = data?.isWatched(t) == true,
-                onLongClick = data?.let { d -> { d.toggleWatch(t) } }
+                onLongClick = data?.let { d -> { d.listTarget = t } }
             )
         }
         if (footer != null) item(span = { GridItemSpan(maxLineSpan) }) { footer() }
@@ -449,7 +450,7 @@ fun InlineSearchField(
     ) {
         SearchCircleButton(Ti.ArrowLeft, "Back", onClose)
         Row(
-            Modifier.weight(1f).height(46.dp).clip(RoundedCornerShape(50)).background(cs.surfaceContainerHigh),
+            Modifier.weight(1f).height(46.dp).glassField(RoundedCornerShape(50), cs.surfaceContainerHigh),
             verticalAlignment = Alignment.CenterVertically
         ) {
             BasicTextField(
@@ -477,7 +478,7 @@ fun InlineSearchField(
 @Composable
 private fun SearchCircleButton(icon: ImageVector, description: String, onClick: () -> Unit, badge: Boolean = false) {
     val cs = MaterialTheme.colorScheme
-    Box(Modifier.size(46.dp).clip(CircleShape).background(cs.surfaceContainerHigh).bounceClick(onClick), Alignment.Center) {
+    Box(Modifier.size(46.dp).bounceClick(onClick).glassField(CircleShape, cs.surfaceContainerHigh), Alignment.Center) {
         Icon(icon, description, Modifier.size(22.dp), tint = cs.onSurface)
         if (badge) Box(Modifier.align(Alignment.TopEnd).padding(top = 10.dp, end = 10.dp).size(8.dp).clip(CircleShape).background(cs.primary))
     }

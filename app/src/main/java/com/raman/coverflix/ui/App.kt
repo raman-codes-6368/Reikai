@@ -1,5 +1,7 @@
 package com.raman.coverflix.ui
 
+import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -102,6 +104,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.raman.coverflix.ui.glass.backdrops.layerBackdrop
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -166,16 +169,19 @@ private class NavEntry(val route: Route, val tab: Int, shown: Boolean = false) {
     var closing by mutableStateOf(false)
 }
 
-private data class Tab(val label: String, val icon: ImageVector?, val iconSolid: ImageVector?, val isProfile: Boolean = false)
+internal class NavTab(val label: String, val icon: ImageVector, val iconSolid: ImageVector)
 
-/** One Tabler icon family for every destination (24dp, same stroke weight). */
-private val tabs = listOf(
-    Tab("Movies", Ti.LuClapperboard, Ti.LuClapperboardFilled),
-    Tab("Anime", Ti.LuSparkles, Ti.LuSparklesFilled),
-    Tab("Manga", Ti.LuBook, Ti.LuBookFilled),
-    // Settings is the last destination; the profile is the avatar button at the top right of every tab.
-    Tab("Downloads", Ti.DownloadSquare, Ti.DownloadSquareFilled),
-    Tab("Settings", Ti.Settings, Ti.SettingsFilled)
+/**
+ * The destinations, indexed by tab id (the order here is the default order; the viewer can hide and reorder them in
+ * Settings → Navigation bar). One Lucide icon family: outline, with a filled twin while selected.
+ * The profile is the avatar button at the top right of every tab.
+ */
+internal val NavTabs = listOf(
+    NavTab("Movies", Ti.LuClapperboard, Ti.LuClapperboardFilled),
+    NavTab("Anime", Ti.LuSparkles, Ti.LuSparklesFilled),
+    NavTab("Manga", Ti.LuBook, Ti.LuBookFilled),
+    NavTab("Downloads", Ti.DownloadSquare, Ti.DownloadSquareFilled),
+    NavTab("Settings", Ti.Settings, Ti.SettingsFilled)
 )
 
 @Composable
@@ -202,7 +208,9 @@ fun CoverFlixApp() {
     val watchCovers = watch?.let { it.mode != WatchMode.MINI } == true
     // A fresh launch always opens on Movies.
     var navHidden by remember { mutableStateOf(false) }
-    var tab by remember { mutableIntStateOf(live?.tab ?: 0) }
+    // A fresh launch opens on the first tab of the viewer's bar (Movies by default); a hidden tab falls back to it too.
+    var tab by remember { mutableIntStateOf((live?.tab ?: data.navTabs.first()).let { if (it in data.navTabs) it else data.navTabs.first() }) }
+    LaunchedEffect(data.navTabs.toList()) { if (tab !in data.navTabs) tab = data.navTabs.first() }
     // Leaving (activity rebuilt, Back-exit, Android reclaiming the window): remember everything for the same process.
     // Declared before the video, so the player has already stored its position when this runs.
     DisposableEffect(Unit) {
@@ -235,10 +243,17 @@ fun CoverFlixApp() {
     // The avatar button at the top right of every tab opens the profile page above the tabs.
     // Swiping the avatar up / down moves between profiles; a locked one asks for its PIN first.
     val unlockFor = remember { mutableStateOf<com.raman.coverflix.data.UserProfile?>(null) }
+    var dropMenu by remember { mutableStateOf<DropMenu?>(null) }
+    var dropOpen by remember { mutableStateOf(false) }
+    val miniGlass = rememberTopBackdrop()
+    var profileMenu by remember { mutableStateOf(false) }
+    var profileShown by remember { mutableStateOf(false) }
+    val openProfile = { if (stack.none { it.route == Route.Profile && !it.closing }) stack.add(NavEntry(Route.Profile, tab)) }
     val profileButton = remember(data) {
         val f: @Composable () -> Unit = {
+            // Touch: the avatar opens a small menu. TV has no pointer to drop it from, so it goes straight to the page.
             ProfileTopButton(data, onLocked = { unlockFor.value = it }) {
-                if (stack.none { it.route == Route.Profile && !it.closing }) stack.add(NavEntry(Route.Profile, tab))
+                if (FlixLayout.isTv) openProfile() else { profileMenu = true; profileShown = true }
             }
         }
         f
@@ -282,7 +297,7 @@ fun CoverFlixApp() {
     LaunchedEffect(openReq) {
         if (openReq != null) {
             watch?.let { if (it.mode != WatchMode.MINI) it.mode = WatchMode.MINI }
-            tab = if (openReq.kind == com.raman.coverflix.data.Kind.ANIME) 1 else 0
+            tab = (if (openReq.kind == com.raman.coverflix.data.Kind.ANIME) 1 else 0).let { if (it in data.navTabs) it else data.navTabs.first() }
             open(openReq)
             OpenRequest.pending = null
         }
@@ -335,8 +350,12 @@ fun CoverFlixApp() {
         runCatching { UpdateChecker.autoCheck(ctx.applicationContext) }.getOrNull()?.let { pendingUpdate = it }
     }
 
+    val sheets = remember { SheetHostState() }
     CompositionLocalProvider(
-        LocalProfileButton provides profileButton, LocalHapticFeedback provides rememberFlixHapticFeedback(),
+        LocalSheetHost provides sheets.takeIf { !tv },
+        LocalProfileButton provides profileButton, LocalCardMenu provides { t: com.raman.coverflix.data.Title -> data.listTarget = t },
+        LocalDropMenu provides { m: DropMenu -> dropMenu = m; dropOpen = true },
+        LocalHapticFeedback provides rememberFlixHapticFeedback(),
         LocalMiniInset provides 0.dp,
         // TV: every plain clickable shows the white focus ring instead of a ripple nobody can see from the couch.
         LocalIndication provides (if (tv) FocusRing else LocalIndication.current)
@@ -345,7 +364,34 @@ fun CoverFlixApp() {
         // a TV box then renders one screen per frame instead of two or three stacked heavy ones.
         val stackCovers by remember { derivedStateOf { stack.any { !it.closing && it.p.value > 0.999f } } }
         val playerCovers = watch?.mode == WatchMode.FULL
-        Box(Modifier.fillMaxSize().background(bg).onFocusChanged { TvFocus.hasFocus = it.hasFocus }) {
+        // The add-to-list menu drops from wherever the finger last went down, over a frosted copy of the app.
+        val press = remember { arrayOf(androidx.compose.ui.geometry.Offset.Zero) }
+        var menuTitle by remember { mutableStateOf<com.raman.coverflix.data.Title?>(null) }
+        data.listTarget?.let { menuTitle = it }
+        val menuBackdrop = com.raman.coverflix.ui.glass.backdrops.rememberLayerBackdrop(onDraw = remember(bg) {
+            val draw: androidx.compose.ui.graphics.drawscope.ContentDrawScope.() -> Unit = { drawRect(bg); drawContent() }
+            draw
+        })
+        val sheetBackdrop = com.raman.coverflix.ui.glass.backdrops.rememberLayerBackdrop(onDraw = remember(bg) {
+            val draw: androidx.compose.ui.graphics.drawscope.ContentDrawScope.() -> Unit = { drawRect(bg); drawContent() }
+            draw
+        })
+        val menuGlass = !tv && glassNavSupported()
+        Box(Modifier.fillMaxSize().background(bg).onFocusChanged { TvFocus.hasFocus = it.hasFocus }
+            .pointerInput(Unit) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        event.changes.firstOrNull { it.changedToDownIgnoreConsumed() }?.let { press[0] = it.position }
+                    }
+                }
+            }) {
+            // Everything the menus frost (pages and open sheets). Recorded only while a menu is up.
+            Box(Modifier.fillMaxSize().then(if (menuGlass && (menuTitle != null || profileShown || dropMenu != null)) Modifier.layerBackdrop(menuBackdrop) else Modifier)) {
+            // Everything the sheets frost. Recorded only while one is open.
+            Box(Modifier.fillMaxSize().then(if (menuGlass && sheets.isOpen) Modifier.layerBackdrop(sheetBackdrop) else Modifier)) {
+            // The tabs and pages under the mini player: recorded so its bar can be glass over them.
+            Box(Modifier.fillMaxSize().recordTopBackdrop(miniGlass)) {
             Box(
                 Modifier.fillMaxSize()
                     .graphicsLayer { alpha = if (stackCovers || playerCovers) 0f else 1f }
@@ -406,16 +452,18 @@ fun CoverFlixApp() {
                     }
                 }
             }
+            }
             // Bottom nav is covered by detail screens; on the tabs the mini bar sits just above it.
             val miniBottom by animateDpAsState(
-                if (top != null) 0.dp else if (tv) 24.dp else if (navHidden) 0.dp else FlixDims.navHeight, spring(dampingRatio = 1f, stiffness = 400f), label = "miniBottom"
+                if (top != null) 0.dp else if (tv) 24.dp else if (navHidden) 0.dp
+                else if (data.navStyle == "floating") FlixDims.navFloatHeight + FlixDims.navFloatGap + 6.dp else FlixDims.navHeight, spring(dampingRatio = 1f, stiffness = 400f), label = "miniBottom"
             )
             watch?.let { s ->
                 key(s) {
                     // The mini player stays reachable from the tabs with the remote, so it never blocks focus.
                     val reading = (top?.route as? Route.Manga)?.screen is MangaRoute.Reader && s.mode == WatchMode.MINI
                     Box(Modifier.fillMaxSize().offset(x = if (reading) 10_000.dp else 0.dp).tvLayer(active = s.mode != WatchMode.MINI && !askLayout, block = false)) {
-                        WatchOverlay(s, data, miniBottom, onClose = { closeWatch() }, onOpenTitle = { t -> s.mode = WatchMode.MINI; open(t) })
+                        WatchOverlay(s, data, miniBottom, miniGlass.takeIf { glassNavSupported() && !tv }, onClose = { closeWatch() }, onOpenTitle = { t -> s.mode = WatchMode.MINI; open(t) })
                     }
                 }
             }
@@ -432,7 +480,6 @@ fun CoverFlixApp() {
                     color = Color.White, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold
                 )
             }
-            data.listTarget?.let { t -> ListStatusDialog(data, t, onClose = { data.listTarget = null }) }
             data.trackTarget?.let { t ->
                 TrackDialog(data, t, onClose = { data.trackTarget = null }, onConnect = { goProfile("accounts") })
             }
@@ -449,6 +496,30 @@ fun CoverFlixApp() {
             if (askLayout) LayoutPickerDialog(onDone = { })
             // One question at a time: the folder is asked after the layout, the tutorial and the profile picker.
             else if (!booting && !picking && !onboarding && !DownloadFolder.asked) DownloadFolderDialog()
+            }
+            SheetLayer(sheets, sheetBackdrop.takeIf { menuGlass })
+            }
+            // TV keeps the dialog, which holds the remote's focus.
+            if (tv) data.listTarget?.let { t -> ListStatusDialog(data, t, onClose = { data.listTarget = null }) }
+            else menuTitle?.let { t ->
+                ListStatusMenu(data, t, press[0], menuBackdrop.takeIf { menuGlass }, onGone = { menuTitle = null; data.listExtra = null })
+            }
+            dropMenu?.let { m ->
+                GlassMenuHost(dropOpen, press[0], menuBackdrop.takeIf { menuGlass }, onClose = { dropOpen = false }, onGone = { dropMenu = null }) {
+                    m.title?.let {
+                        androidx.compose.material3.Text(
+                            it, Modifier.padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 6.dp),
+                            color = Color.White.copy(alpha = 0.6f), fontSize = 13.sp, maxLines = 1
+                        )
+                    }
+                    m.items.forEach { item -> MenuRow(item.label, item.icon, item.selected) { item.onClick(); dropOpen = false } }
+                }
+            }
+            if (!tv && profileShown) ProfileMenu(
+                data, profileMenu, press[0], menuBackdrop.takeIf { menuGlass },
+                onClose = { profileMenu = false }, onGone = { profileShown = false },
+                onOpenProfile = { openProfile() }, onSwitch = { picking = true }
+            )
         }
     }
 }
@@ -536,8 +607,15 @@ private fun TabsHost(
         }
     }
     val navInsetPx = androidx.compose.foundation.layout.WindowInsets.navigationBars.getBottom(androidx.compose.ui.platform.LocalDensity.current)
+    // Floating liquid-glass bar: the page is recorded into a layer the glass samples (blur + lens). Only done while the
+    // floating style is on and the phone can blur (Android 12+); otherwise the pages draw exactly as before.
+    val floating = !tv && data.navStyle == "floating"
+    val glass = floating && glassNavSupported()
+    val pageBg = MaterialTheme.colorScheme.background
+    val paintBackdrop: androidx.compose.ui.graphics.drawscope.ContentDrawScope.() -> Unit = remember(pageBg) { { drawRect(pageBg); drawContent() } }
+    val backdrop = com.raman.coverflix.ui.glass.backdrops.rememberLayerBackdrop(onDraw = paintBackdrop)
     // TV: one requester per rail item, so Back (and entering the rail) lands on the current tab.
-    val railFocus = remember { List(tabs.size) { androidx.compose.ui.focus.FocusRequester() } }
+    val railFocus = remember { List(NavTabs.size) { androidx.compose.ui.focus.FocusRequester() } }
     var contentFocused by remember { mutableStateOf(false) }
     // TV: Back from inside a tab first moves to the side menu, like Google TV; from the menu it exits as usual.
     BackHandler(enabled = tv && active && contentFocused) { runCatching { railFocus[tab].requestFocus() } }
@@ -548,12 +626,15 @@ private fun TabsHost(
               // away the page grows into the freed space (read in the layout phase, so no recomposition per frame).
               .then(
                   if (tv) Modifier else Modifier.layout { m, c ->
-                      val reserve = Math.round((FlixDims.navHeight.toPx() + navInsetPx) * (1f - hide.value))
+                      // Floating: the page runs under the bar and only stops at the system bar.
+                      val bar = if (data.navStyle == "floating") 0f else FlixDims.navHeight.toPx()
+                      val reserve = Math.round((bar + navInsetPx) * (1f - hide.value))
                       val h = (c.maxHeight - reserve).coerceAtLeast(0)
                       val p = m.measure(c.copy(minHeight = h, maxHeight = h))
                       layout(p.width, c.maxHeight) { p.place(0, 0) }
                   }
               )
+              .then(if (glass) Modifier.layerBackdrop(backdrop) else Modifier)
               .then(
                   if (tv) Modifier.onFocusChanged { contentFocused = it.hasFocus }
                       // Right from the menu returns to the card that was focused before, not the nearest one.
@@ -594,21 +675,23 @@ private fun TabsHost(
       }
         TabTheme(tab) {
             if (tv) {
-                FlixSideRail(tab, onTab, data.activeProfile, railFocus, Modifier.align(Alignment.CenterStart).zIndex(3f))
+                FlixSideRail(tab, data.navTabs.toList(), onTab, railFocus, Modifier.align(Alignment.CenterStart).zIndex(3f))
+            } else if (floating) {
+                FloatingGlassBar(tab, data.navTabs.toList(), if (glass) backdrop else null, onTab, { hide.value }, Modifier.align(Alignment.BottomCenter).zIndex(3f))
             } else {
-                FlixBottomBar(tab, onTab, data.activeProfile, { hide.value }, Modifier.align(Alignment.BottomCenter).zIndex(3f))
+                FlixBottomBar(tab, data.navTabs.toList(), onTab, { hide.value }, Modifier.align(Alignment.BottomCenter).zIndex(3f))
             }
         }
     }
 }
 
 /**
- * Docked, fully opaque bottom bar: page colour, a single divider on top, and each destination stacked as
+ * Stacked style: docked, fully opaque bottom bar: page colour, a single divider on top, and each destination stacked as
  * a small icon over its name. The current one swaps to its filled icon and takes the accent (white with the Mono accent).
  */
 @Composable
 private fun FlixBottomBar(
-    selected: Int, onSelect: (Int) -> Unit, profile: com.raman.coverflix.data.UserProfile, hide: () -> Float, modifier: Modifier = Modifier
+    selected: Int, ids: List<Int>, onSelect: (Int) -> Unit, hide: () -> Float, modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
     Column(
@@ -617,16 +700,17 @@ private fun FlixBottomBar(
     ) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(cs.surfaceContainerHigh))
         Row(Modifier.fillMaxSize()) {
-            tabs.forEachIndexed { i, tab ->
-                val sel = i == selected
+            ids.forEach { id ->
+                val tab = NavTabs[id]
+                val sel = id == selected
                 val tint by animateColorAsState(if (sel) cs.primary else cs.onSurface, tween(180), label = "navTint")
                 Column(
                     Modifier.weight(1f).fillMaxHeight()
                         .semantics { role = Role.Tab; this.selected = sel }
-                        .bounceClick(if (sel) Haptic.TICK else Haptic.CLICK) { if (!sel) onSelect(i) },
+                        .bounceClick(if (sel) Haptic.TICK else Haptic.CLICK) { if (!sel) onSelect(id) },
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center
                 ) {
-                    Icon(if (sel) tab.iconSolid!! else tab.icon!!, null, Modifier.size(22.dp), tint = tint)
+                    Icon(if (sel) tab.iconSolid else tab.icon, null, Modifier.size(22.dp), tint = tint)
                     Text(
                         tab.label, Modifier.padding(top = 3.dp), color = tint, maxLines = 1, softWrap = false,
                         style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, lineHeight = 13.sp),
@@ -715,7 +799,7 @@ private val TvRailExpanded = 236.dp
  */
 @Composable
 private fun FlixSideRail(
-    selected: Int, onSelect: (Int) -> Unit, profile: com.raman.coverflix.data.UserProfile,
+    selected: Int, ids: List<Int>, onSelect: (Int) -> Unit,
     itemFocus: List<androidx.compose.ui.focus.FocusRequester>, modifier: Modifier = Modifier
 ) {
     val cs = MaterialTheme.colorScheme
@@ -732,7 +816,8 @@ private fun FlixSideRail(
                 .focusGroup().focusRestorer(itemFocus[selected]),
             verticalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterVertically)
         ) {
-            tabs.forEachIndexed { i, tab ->
+            ids.forEach { i ->
+                val tab = NavTabs[i]
                 val sel = i == selected
                 val src = remember { MutableInteractionSource() }
                 val focused by src.collectIsFocusedAsState()
@@ -751,13 +836,7 @@ private fun FlixSideRail(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(Modifier.size(24.dp), Alignment.Center) {
-                        if (tab.isProfile) {
-                            Box(Modifier.size(24.dp).border(1.5.dp, fg, CircleShape).padding(2.dp), Alignment.Center) {
-                                ProfilePic(profile, 20.dp, circle = true, ring = false)
-                            }
-                        } else {
-                            Icon(if (sel || focused) tab.iconSolid!! else tab.icon!!, tab.label, Modifier.size(24.dp), tint = fg)
-                        }
+                        Icon(if (sel || focused) tab.iconSolid else tab.icon, tab.label, Modifier.size(24.dp), tint = fg)
                     }
                     if (railFocused) Text(
                         tab.label, Modifier.padding(start = 14.dp), color = fg, maxLines = 1, softWrap = false,

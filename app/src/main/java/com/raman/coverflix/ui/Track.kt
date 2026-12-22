@@ -139,7 +139,7 @@ fun TrackDialog(data: AppData, t: Title, onClose: () -> Unit, onConnect: () -> U
         }
 
         DialogSection("Score")
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(end = 4.dp)) {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 20.dp), modifier = Modifier.bleedHorizontally(20.dp)) {
             items((0..10).toList()) { n -> FlixChip(if (n == 0) "None" else "$n", score == n, { score = n }) }
         }
 

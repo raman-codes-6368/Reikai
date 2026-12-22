@@ -284,7 +284,15 @@ fun FlixLazyColumn(
         val (i, off) = est.indexAt(f * (est.total(info.totalItemsCount) - viewport).coerceAtLeast(0f), info.totalItemsCount)
         state.scrollToItem(i, off)
     }
-    LazyColumn(modifier.then(bar), state, contentPadding, reverseLayout, verticalArrangement, horizontalAlignment, flingBehavior, userScrollEnabled, content = content)
+    val top = LocalHeaderInset.current
+    val dir = androidx.compose.ui.platform.LocalLayoutDirection.current
+    val padded = PaddingValues.Absolute(
+        left = contentPadding.calculateLeftPadding(dir), right = contentPadding.calculateRightPadding(dir),
+        top = contentPadding.calculateTopPadding() + top, bottom = contentPadding.calculateBottomPadding()
+    )
+    androidx.compose.runtime.CompositionLocalProvider(LocalHeaderInset provides 0.dp) {
+        LazyColumn(modifier.then(bar), state, padded, reverseLayout, verticalArrangement, horizontalAlignment, flingBehavior, userScrollEnabled, content = content)
+    }
 }
 
 @Composable
@@ -306,7 +314,15 @@ fun FlixLazyVerticalGrid(
         val (i, off) = est.indexAt(f * (est.total(info.totalItemsCount) - viewport).coerceAtLeast(0f), info.totalItemsCount)
         state.scrollToItem(i, off)
     }
-    LazyVerticalGrid(columns, modifier.then(bar), state, contentPadding, reverseLayout, verticalArrangement, horizontalArrangement, flingBehavior, userScrollEnabled, content = content)
+    val top = LocalHeaderInset.current
+    val dir = androidx.compose.ui.platform.LocalLayoutDirection.current
+    val padded = PaddingValues.Absolute(
+        left = contentPadding.calculateLeftPadding(dir), right = contentPadding.calculateRightPadding(dir),
+        top = contentPadding.calculateTopPadding() + top, bottom = contentPadding.calculateBottomPadding()
+    )
+    androidx.compose.runtime.CompositionLocalProvider(LocalHeaderInset provides 0.dp) {
+        LazyVerticalGrid(columns, modifier.then(bar), state, padded, reverseLayout, verticalArrangement, horizontalArrangement, flingBehavior, userScrollEnabled, content = content)
+    }
 }
 
 fun Modifier.flixVerticalScroll(state: ScrollState, enabled: Boolean = true): Modifier =
